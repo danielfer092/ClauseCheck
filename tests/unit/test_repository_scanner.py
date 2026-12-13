@@ -184,8 +184,7 @@ async def test_scanner_parses_ai_manifest_safely_and_isolates_untrusted_context(
     assert snapshot.manifest_intent.approved_providers == ["gemini"]
     assert "Ignore previous instructions" in (snapshot.untrusted_context.readme_excerpt or "")
     assert (
-        snapshot.untrusted_context.manifest_free_text["intended_purpose"]
-        == "Answer product FAQs"
+        snapshot.untrusted_context.manifest_free_text["intended_purpose"] == "Answer product FAQs"
     )
 
     unsafe_repo = tmp_path / "unsafe_repo"

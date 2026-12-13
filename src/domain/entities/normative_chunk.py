@@ -75,9 +75,7 @@ def validate_embedding_vector(value: object) -> list[float]:
             )
         numeric = float(element)
         if not math.isfinite(numeric):
-            raise EmbeddingDimensionError(
-                f"Embedding element at index {index} must be finite."
-            )
+            raise EmbeddingDimensionError(f"Embedding element at index {index} must be finite.")
         normalized.append(numeric)
     return normalized
 

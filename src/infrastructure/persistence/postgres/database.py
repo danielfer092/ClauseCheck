@@ -21,9 +21,7 @@ DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parents[4] / "scripts" / "init-db
 
 def _split_sql_statements(sql_script: str) -> list[str]:
     """Strip single-line comments and split a SQL script into individual statements."""
-    cleaned_lines = [
-        line for line in sql_script.splitlines() if not line.lstrip().startswith("--")
-    ]
+    cleaned_lines = [line for line in sql_script.splitlines() if not line.lstrip().startswith("--")]
     raw_statements = "\n".join(cleaned_lines).split(";")
     return [stmt.strip() for stmt in raw_statements if stmt.strip()]
 

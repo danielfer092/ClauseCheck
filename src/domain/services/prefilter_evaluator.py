@@ -391,9 +391,8 @@ def evaluate_prefilter_snapshot(
         )
 
     if requires_llm_audit:
-        has_intended_purpose = (
-            snapshot.manifest_intent is not None
-            and bool((snapshot.manifest_intent.intended_purpose or "").strip())
+        has_intended_purpose = snapshot.manifest_intent is not None and bool(
+            (snapshot.manifest_intent.intended_purpose or "").strip()
         )
         readme_non_ws = len("".join((snapshot.untrusted_context.readme_excerpt or "").split()))
         if not has_intended_purpose and readme_non_ws < 40:

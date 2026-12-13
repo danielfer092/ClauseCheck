@@ -64,14 +64,10 @@ class GeminiEmbeddingProvider:
             self._client: _GeminiClientProtocol = client
             return
 
-        secret_value = (
-            api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
-        )
+        secret_value = api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
         clean_key = secret_value.strip() if isinstance(secret_value, str) else ""
         if not clean_key:
-            raise EmbeddingProviderError(
-                "GOOGLE_API_KEY is required when LLM_PROVIDER='gemini'."
-            )
+            raise EmbeddingProviderError("GOOGLE_API_KEY is required when LLM_PROVIDER='gemini'.")
 
         self._client = GoogleGenerativeAIEmbeddings(
             model=model,
@@ -86,9 +82,7 @@ class GeminiEmbeddingProvider:
                 min=self._retry_min_seconds,
                 max=self._retry_max_seconds,
             ),
-            retry=retry_if_not_exception_type(
-                (EmbeddingDimensionError, EmbeddingProviderError)
-            ),
+            retry=retry_if_not_exception_type((EmbeddingDimensionError, EmbeddingProviderError)),
             reraise=True,
         )
 

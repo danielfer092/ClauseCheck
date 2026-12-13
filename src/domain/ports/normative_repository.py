@@ -15,8 +15,7 @@ class NormativeRepository(Protocol):
     """Asynchronous repository contract for normative rules and hybrid retrieval."""
 
     async def upsert_chunks(self, chunks: Sequence[NormativeChunk]) -> list[UUID]:
-        """Persist or update chunks idempotently by (tenant_id, norm_name, article_ref, valid_from).
-        """
+        """Upsert chunks idempotently by (tenant_id, norm_name, article_ref, valid_from)."""
         ...
 
     async def get_by_id(self, chunk_id: UUID, tenant_id: str) -> NormativeChunk | None:

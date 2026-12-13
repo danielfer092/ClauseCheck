@@ -53,8 +53,7 @@ def canonicalize_article_ref(raw_ref: str) -> str:
         if not subclauses_raw:
             return f"Art. {base_num}"
         tokens = [
-            (m.group(1) or m.group(2)).lower()
-            for m in _SUBCLAUSE_TOKEN_RE.finditer(subclauses_raw)
+            (m.group(1) or m.group(2)).lower() for m in _SUBCLAUSE_TOKEN_RE.finditer(subclauses_raw)
         ]
         formatted_sub = "".join(f"({token})" for token in tokens)
         return f"Art. {base_num}{formatted_sub}"

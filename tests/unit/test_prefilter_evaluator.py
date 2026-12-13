@@ -155,9 +155,7 @@ def test_dynamic_imports_and_malformed_manifest_warnings_force_human_review() ->
             )
         ],
         untrusted_context=UntrustedContext(
-            readme_excerpt=(
-                "This service processes factory camera feeds for quality inspection."
-            )
+            readme_excerpt=("This service processes factory camera feeds for quality inspection.")
         ),
     )
     unsafe_assessment = evaluate_prefilter_snapshot(unsafe_yaml_snapshot)

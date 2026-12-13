@@ -50,12 +50,8 @@ async def test_public_corpus_idempotent_ingestion_provenance_and_temporal_xrefs(
         repository=repository,
     )
 
-    first = await use_case.execute(
-        IngestLegalDocumentsRequest(source_path=str(PUBLIC_CORPUS_DIR))
-    )
-    second = await use_case.execute(
-        IngestLegalDocumentsRequest(source_path=str(PUBLIC_CORPUS_DIR))
-    )
+    first = await use_case.execute(IngestLegalDocumentsRequest(source_path=str(PUBLIC_CORPUS_DIR)))
+    second = await use_case.execute(IngestLegalDocumentsRequest(source_path=str(PUBLIC_CORPUS_DIR)))
 
     assert first.documents_processed == 3
     assert second.chunks_persisted == first.chunks_persisted

@@ -120,9 +120,7 @@ async def test_rag_ingestion_hybrid_rrf_temporal_tenant_and_citation_e2e() -> No
             limit=5,
         )
         assert all(c.article_ref not in {"Art. 6(1)", "Annex I"} for c in results_2026)
-        assert all(
-            c.valid_until is None or c.valid_until >= date(2026, 8, 2) for c in results_2026
-        )
+        assert all(c.valid_until is None or c.valid_until >= date(2026, 8, 2) for c in results_2026)
 
         results_2027 = await repository.hybrid_search(
             tenant_id="acme_corp",
