@@ -76,36 +76,88 @@ async def test_curated_mvp_seed_corpus_parses_all_sources_and_staggered_waves() 
     assert ai_act.source_document == "data/legal_corpus/public/eu_ai_act_2024_1689.yaml"
 
     wave_dates = {clause.valid_from for clause in ai_act.clauses}
-    assert {
+    assert wave_dates == {
         date(2025, 2, 2),
         date(2025, 8, 2),
         date(2026, 8, 2),
         date(2027, 8, 2),
-    }.issubset(wave_dates)
+    }
 
     by_ref = {clause.article_ref: clause for clause in ai_act.clauses}
-    assert "Art. 5(1)(a)" in by_ref
+    wave_6m = {"Art. 4", *(f"Art. 5(1)({letter})" for letter in "abcdefgh")}
+    wave_12m = {"Art. 51", "Art. 53", "Art. 55"}
+    wave_24m = {
+        "Art. 6(2)",
+        "Annex III",
+        "Art. 9",
+        "Art. 10",
+        "Art. 11",
+        "Annex IV",
+        "Art. 12",
+        "Art. 13",
+        "Art. 14",
+        "Art. 15",
+        "Art. 26",
+        "Art. 27",
+        "Art. 50",
+    }
+    wave_36m = {"Art. 6(1)", "Annex I"}
+
+    assert wave_6m | wave_12m | wave_24m | wave_36m == set(by_ref.keys())
+    assert all(by_ref[ref].valid_from == date(2025, 2, 2) for ref in wave_6m)
+    assert all(by_ref[ref].valid_from == date(2025, 8, 2) for ref in wave_12m)
+    assert all(by_ref[ref].valid_from == date(2026, 8, 2) for ref in wave_24m)
+    assert all(by_ref[ref].valid_from == date(2027, 8, 2) for ref in wave_36m)
+
     assert "Annex III" in by_ref["Art. 6(2)"].cross_references
+    assert "Annex IV" in by_ref["Art. 11"].cross_references
     assert "Annex I" in by_ref["Art. 6(1)"].cross_references
-    assert by_ref["Art. 6(1)"].valid_from == date(2027, 8, 2)
+    assert all(f"({idx})" in by_ref["Annex III"].content for idx in range(1, 9))
     assert all(clause.section_path for clause in ai_act.clauses)
 
     gdpr = by_name["GDPR"]
     assert gdpr.hierarchy_level == HierarchyLevel.EU_REGULATION
     assert gdpr.default_valid_from == date(2018, 5, 25)
-    assert {"Art. 5", "Art. 6", "Art. 9", "Art. 22", "Art. 35"}.issubset(
-        {c.article_ref for c in gdpr.clauses}
-    )
+    assert {
+        "Art. 5",
+        "Art. 6",
+        "Art. 9",
+        "Art. 13",
+        "Art. 14",
+        "Art. 22",
+        "Art. 25",
+        "Art. 32",
+        "Art. 35",
+    } == {c.article_ref for c in gdpr.clauses}
+    assert all(c.valid_from == date(2018, 5, 25) for c in gdpr.clauses)
 
     aepd = by_name["AEPD AI Guidelines"]
     assert aepd.hierarchy_level == HierarchyLevel.OFFICIAL_GUIDELINE
+    assert {
+        "Section 3.1",
+        "Section 4.1",
+        "Section 4.2",
+        "Section 5.1",
+        "Section 5.2",
+        "Section 6.1",
+        "Section 7.1",
+    } == {c.article_ref for c in aepd.clauses}
 
     internal_docs = await parser.parse_source(str(INTERNAL_POLICY_TEMPLATE))
     assert len(internal_docs) == 1
     internal = internal_docs[0]
     assert internal.source_type == SourceType.INTERNAL_POLICY
     assert internal.hierarchy_level == HierarchyLevel.INTERNAL_POLICY
-    assert any(clause.valid_until is not None for clause in internal.clauses)
+    assert len(internal.clauses) == 7
+    assert {f"POL-AI-00{i}" for i in range(1, 7)} == {c.article_ref for c in internal.clauses}
+    assert any(
+        c.article_ref == "POL-AI-001" and c.valid_until == date(2025, 12, 31)
+        for c in internal.clauses
+    )
+    active_by_ref = {c.article_ref: c for c in internal.clauses if c.valid_until is None}
+    assert {"Art. 6(2)", "Annex III", "Art. 27", "Art. 35"}.issubset(
+        set(active_by_ref["POL-AI-006"].cross_references)
+    )
 
 
 @pytest.mark.parametrize(
