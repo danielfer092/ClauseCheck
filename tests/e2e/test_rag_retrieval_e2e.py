@@ -83,7 +83,7 @@ async def test_rag_ingestion_hybrid_rrf_temporal_tenant_and_citation_e2e() -> No
                 tenant_id="acme_corp",
             )
         )
-        assert internal_res.chunks_persisted == 3
+        assert internal_res.chunks_persisted == 7
 
         # 1. Top-3 RRF recall for prohibited subliminal manipulation (Art. 5(1)(a))
         subliminal_query = "subliminal manipulation techniques prohibited AI practices"

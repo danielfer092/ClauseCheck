@@ -5,26 +5,64 @@ default_valid_from: "2020-02-01"
 default_valid_until: null
 clauses:
   - article_ref: "Section 3.1"
-    section_path: "Guidance on AI-Based Processing > Lawfulness and Transparency"
-    cross_references: []
+    section_path: "Guidance on AI-Based Processing > Legal Basis Before Training or Inference"
+    cross_references: ["Section 6.1", "Section 7.1"]
     content: >-
-      Controllers deploying AI components that process personal data must document the specific
-      legal basis prior to model training or inference, disclose automated logic and meaningful
-      consequences to data subjects, and avoid repurposing datasets without fresh compatibility
-      analysis.
+      Controllers deploying AI components that process personal data must validate and document the
+      specific legal basis under GDPR standards prior to model training, fine-tuning or inference,
+      verify compatibility whenever training corpora are repurposed, and prohibit indiscriminate
+      web scraping or secondary reuse without an independently valid legal ground.
 
-  - article_ref: "Section 4.2"
-    section_path: "Guidance on AI-Based Processing > Data Minimisation and Third-Party LLM APIs"
-    cross_references: ["Section 3.1"]
-    content: >-
-      Sending unmasked personal identifiers or special-category biometric attributes to external
-      third-party inference APIs without verified Data Processing Agreements, transfer safeguards,
-      and PII redaction violates data minimisation and security-by-design obligations.
-
-  - article_ref: "Section 5.1"
-    section_path: "Guidance on AI-Based Processing > Human Oversight and DPIA"
+  - article_ref: "Section 4.1"
+    section_path: "Guidance on AI-Based Processing > Data Minimisation and Prompt Anonymisation"
     cross_references: ["Section 3.1", "Section 4.2"]
     content: >-
-      Automated scoring, profiling, or biometric verification systems require a documented Data
-      Protection Impact Assessment and meaningful human-in-the-loop review capable of overriding
-      algorithmic outputs before adverse decisions take effect.
+      Engineering teams integrating generative AI or vector retrieval pipelines must apply strict
+      data minimisation by anonymising or masking personal identifiers, credentials and
+      special-category attributes inside prompts, embeddings and telemetry logs before transmitting
+      context to model endpoints.
+
+  - article_ref: "Section 4.2"
+    section_path: "Guidance on AI-Based Processing > External Provider APIs and International Transfers"
+    cross_references: ["Section 4.1", "Section 7.1"]
+    content: >-
+      Sending personal data or confidential attributes to external third-party AI inference APIs
+      without executed Data Processing Agreements, verified Zero Data Retention commitments,
+      encryption in transit, and validated Chapter V international transfer safeguards breaches
+      data minimisation, processor governance and security-by-design obligations.
+
+  - article_ref: "Section 5.1"
+    section_path: "Guidance on AI-Based Processing > Human Intervention in Automated Decisions"
+    cross_references: ["Section 5.2", "Section 6.1", "Section 7.1"]
+    content: >-
+      Automated scoring, ranking, profiling or biometric verification systems that significantly
+      affect individuals cannot rely solely on algorithmic execution; systems must enforce
+      meaningful human-in-the-loop intervention with full access to contextual evidence and
+      effective authority to inspect, challenge and override model outputs prior to action.
+
+  - article_ref: "Section 5.2"
+    section_path: "Guidance on AI-Based Processing > Bias Auditing and Algorithmic Accuracy"
+    cross_references: ["Section 5.1", "Section 6.1"]
+    content: >-
+      Controllers and developers must conduct recurring bias auditing, statistical accuracy checks
+      and representativeness reviews across datasets and inference outputs to detect unfair
+      disparities, spurious proxy correlations or model drift, documenting measurable error
+      bounds and corrective safeguards across the system lifecycle.
+
+  - article_ref: "Section 6.1"
+    section_path: "Guidance on AI-Based Processing > Algorithmic Transparency and Explainability"
+    cross_references: ["Section 3.1", "Section 5.1", "Section 5.2"]
+    content: >-
+      AI-driven workflows processing personal data must provide clear algorithmic transparency,
+      informing affected individuals of automated processing existence, relevant input features,
+      decision logic, significance and foreseeable consequences, while maintaining traceable
+      explainability records suitable for supervisory inspection.
+
+  - article_ref: "Section 7.1"
+    section_path: "Guidance on AI-Based Processing > Mandatory DPIA for Innovative AI Systems"
+    cross_references: ["Section 3.1", "Section 4.2", "Section 5.1"]
+    content: >-
+      Deploying innovative AI technologies, foundation models, automated profiling pipelines or
+      special-category biometric processing triggers a mandatory Data Protection Impact Assessment
+      prior to production launch, documenting necessity, proportionality, adversarial risks,
+      vendor safeguards and residual risk sign-off.

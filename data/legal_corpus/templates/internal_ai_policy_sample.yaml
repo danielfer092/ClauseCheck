@@ -4,33 +4,81 @@ hierarchy_level: 4
 default_valid_from: "2026-01-01"
 default_valid_until: null
 clauses:
-  - article_ref: "Clause 1.1"
+  - article_ref: "POL-AI-001"
     section_path: "Section 1 > Approved AI Providers (Superseded 2025 Baseline)"
     valid_from: "2025-01-01"
     valid_until: "2025-12-31"
     cross_references: []
     content: >-
       Legacy baseline permitting experimental local Ollama endpoints only; superseded on
-      2026-01-01 by the enterprise Gemini and Azure OpenAI governance standard.
+      2026-01-01 by the enterprise Gemini, Vertex AI and managed Ollama governance standard.
 
-  - article_ref: "Clause 1.1"
-    section_path: "Section 1 > Approved AI Providers (Shadow AI Control)"
+  - article_ref: "POL-AI-001"
+    section_path: "Section 1 > Approved AI Providers and Shadow AI Prohibition"
     valid_from: "2026-01-01"
     valid_until: null
-    cross_references: ["Clause 2.1"]
+    cross_references: ["POL-AI-002", "POL-AI-003", "Art. 15", "Art. 32"]
     content: >-
-      Production repositories may invoke external generative AI APIs exclusively through approved
-      enterprise providers declared in the tenant allowlist (for example, Gemini via enterprise
-      credentials or local Ollama). Integrating unapproved external providers such as personal
-      OpenAI, Anthropic, Groq, or DeepSeek keys constitutes Shadow AI and is prohibited.
+      Production and staging repositories may invoke external generative AI or embedding APIs
+      exclusively through approved enterprise providers declared in the corporate allowlist (such
+      as enterprise Gemini, Vertex AI or approved local Ollama runtimes). Integrating unapproved
+      third-party AI SDKs or personal API keys including OpenAI, Anthropic, Groq or DeepSeek
+      constitutes Shadow AI and is strictly prohibited under Art. 15 and Art. 32 security
+      expectations.
 
-  - article_ref: "Clause 2.1"
-    section_path: "Section 2 > Mandatory Intent Manifest and Human Oversight"
+  - article_ref: "POL-AI-002"
+    section_path: "Section 2 > PII, Secret Redaction and DPA Zero-Retention Boundary"
     valid_from: "2026-01-01"
     valid_until: null
-    cross_references: ["Clause 1.1"]
+    cross_references: ["POL-AI-001", "Art. 5", "Art. 9", "Art. 25", "Art. 32"]
     content: >-
-      Every repository incorporating machine learning, computer vision, biometrics, or LLM SDKs
-      must maintain an ai-manifest.yaml declaring system_name, intended_purpose, approved_providers,
-      and human_oversight controls. Repositories lacking clear business intent must escalate for
-      manual compliance sign-off prior to release.
+      Engineering teams must never transmit unmasked personally identifiable information, access
+      tokens, credentials, source secrets or confidential business records to public AI endpoints
+      lacking an executed enterprise Data Processing Agreement and Zero Data Retention guarantee.
+      All outbound prompt payloads must apply deterministic PII redaction and minimisation in
+      alignment with GDPR Art. 5, Art. 9, Art. 25 and Art. 32.
+
+  - article_ref: "POL-AI-003"
+    section_path: "Section 3 > Mandatory AI Repository Manifest Registration"
+    valid_from: "2026-01-01"
+    valid_until: null
+    cross_references: ["POL-AI-001", "POL-AI-006", "Art. 11", "Art. 13", "Art. 50"]
+    content: >-
+      Every repository incorporating large language models, embedding pipelines, agentic tools
+      or computer vision SDKs must maintain an up-to-date ai-manifest.yaml in the repository root
+      declaring system_name, intended_purpose, approved_providers, risk_tier and human_oversight
+      controls to support technical documentation and transparency under Art. 11, Art. 13 and
+      Art. 50.
+
+  - article_ref: "POL-AI-004"
+    section_path: "Section 4 > Mandatory Human-in-the-Loop Oversight"
+    valid_from: "2026-01-01"
+    valid_until: null
+    cross_references: ["POL-AI-006", "Art. 14", "Art. 22", "Art. 26"]
+    content: >-
+      AI systems whose outputs influence customer eligibility, pricing, creditworthiness, employee
+      evaluation, hiring or disciplinary outcomes must enforce deterministic Human-in-the-Loop
+      approval gates before execution. Automated outputs must include supporting evidence and an
+      override workflow satisfying EU AI Act Art. 14 and Art. 26 alongside GDPR Art. 22.
+
+  - article_ref: "POL-AI-005"
+    section_path: "Section 5 > Audit Traceability, Safe Logging and Prompt Versioning"
+    valid_from: "2026-01-01"
+    valid_until: null
+    cross_references: ["POL-AI-002", "Art. 11", "Art. 12", "Art. 32"]
+    content: >-
+      Production AI services must emit structured audit logs capturing request identifiers,
+      model versions, system-prompt version hashes, retrieval chunk references and execution
+      latency for at least six months in compliance with Art. 12 and Art. 11, while strictly
+      excluding raw secrets, unmasked PII or full sensitive prompt payloads per Art. 32.
+
+  - article_ref: "POL-AI-006"
+    section_path: "Section 6 > Pre-Deployment High-Risk Security and Compliance Gate"
+    valid_from: "2026-01-01"
+    valid_until: null
+    cross_references: ["POL-AI-003", "POL-AI-004", "Art. 6(2)", "Annex III", "Art. 9", "Art. 27", "Art. 35"]
+    content: >-
+      Any AI component falling within EU AI Act Art. 6(2) and Annex III high-risk domains, or
+      triggering GDPR Art. 35 criteria, requires formal security review, risk management validation
+      under Art. 9 and completed Fundamental Rights and Data Protection Impact Assessments under
+      Art. 27 and Art. 35 prior to production release.

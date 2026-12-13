@@ -98,12 +98,12 @@ async def test_internal_policy_ingestion_isolates_tenants_and_preserves_public_l
             tenant_id="acme_corp",
         )
     )
-    assert internal_res.chunks_persisted == 3
+    assert internal_res.chunks_persisted == 7
 
     acme_2026 = await repository.find_by_article_refs(
         tenant_id="acme_corp",
         norm_name="Corporate Internal AI Governance Policy",
-        article_refs=["Clause 1.1"],
+        article_refs=["POL-AI-001"],
         as_of_date=date(2026, 6, 1),
     )
     assert len(acme_2026) == 1
@@ -112,7 +112,7 @@ async def test_internal_policy_ingestion_isolates_tenants_and_preserves_public_l
     acme_2025 = await repository.find_by_article_refs(
         tenant_id="acme_corp",
         norm_name="Corporate Internal AI Governance Policy",
-        article_refs=["Clause 1.1"],
+        article_refs=["POL-AI-001"],
         as_of_date=date(2025, 6, 1),
     )
     assert len(acme_2025) == 1
@@ -121,7 +121,7 @@ async def test_internal_policy_ingestion_isolates_tenants_and_preserves_public_l
     other_tenant = await repository.find_by_article_refs(
         tenant_id="other_corp",
         norm_name="Corporate Internal AI Governance Policy",
-        article_refs=["Clause 1.1"],
+        article_refs=["POL-AI-001"],
         as_of_date=date(2026, 6, 1),
     )
     assert other_tenant == []
