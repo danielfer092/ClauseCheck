@@ -33,3 +33,15 @@ class UnverifiedCitationError(DomainError):
 
 class InvalidQueryError(DomainError):
     """Raised when repository query parameters violate domain preconditions."""
+
+
+class LegalDocumentParseError(DomainError):
+    """Raised when a structured legal source document is malformed or violates schema rules."""
+
+
+class EmbeddingProviderError(DomainError):
+    """Raised when embedding generation fails due to missing config or upstream provider errors."""
+
+
+class RepositoryScanError(DomainError):
+    """Raised when a target repository root is invalid or inaccessible for scanning."""

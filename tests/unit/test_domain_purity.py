@@ -16,6 +16,13 @@ FORBIDDEN_DOMAIN_IMPORTS: frozenset[str] = frozenset(
         "pgvector",
         "pydantic_settings",
         "os",
+        "sys",
+        "subprocess",
+        "pathlib",
+        "shutil",
+        "yaml",
+        "httpx",
+        "tenacity",
         "dotenv",
     }
 )
