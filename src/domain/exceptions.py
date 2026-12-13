@@ -1,0 +1,35 @@
+"""Typed domain exceptions for ClauseCheck."""
+
+from __future__ import annotations
+
+
+class DomainError(Exception):
+    """Base exception for all ClauseCheck domain rule violations."""
+
+
+class InvalidNormativeChunkError(DomainError):
+    """Raised when NormativeChunk fields or hierarchy invariants are invalid."""
+
+
+class TenantIsolationViolationError(DomainError):
+    """Raised on empty or spoofed tenant identifiers and tenant/source mismatches."""
+
+
+class TemporalValidityError(DomainError):
+    """Raised when valid_until precedes valid_from."""
+
+
+class EmbeddingDimensionError(DomainError):
+    """Raised when an embedding is missing, non-finite, or does not match dimension 768."""
+
+
+class InvalidAuditFindingError(DomainError):
+    """Raised when AuditFinding fields fail structural validation."""
+
+
+class UnverifiedCitationError(DomainError):
+    """Raised when citation_verified=True lacks grounding keys or fails verification."""
+
+
+class InvalidQueryError(DomainError):
+    """Raised when repository query parameters violate domain preconditions."""

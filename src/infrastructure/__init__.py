@@ -1,0 +1,1 @@
+"""ClauseCheck infrastructure adapters package."""

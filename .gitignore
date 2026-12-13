@@ -1,0 +1,24 @@
+# Virtual environments
+.venv/
+
+# Python cache & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Static analysis, linting & test caches
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Build & distribution artifacts
+*.egg-info/
+dist/
+build/

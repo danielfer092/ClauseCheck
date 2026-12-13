@@ -1,0 +1,31 @@
+"""Infrastructure configuration loaded from environment variables."""
+
+from __future__ import annotations
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from domain.entities.normative_chunk import EMBEDDING_DIMENSION
+from domain.exceptions import EmbeddingDimensionError
+
+
+class PersistenceSettings(BaseSettings):
+    """Typed PostgreSQL + pgvector settings for infrastructure adapters."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    database_url: str = "postgresql+asyncpg://compliance:compliance@localhost:5432/compliance_db"
+    embedding_dimension: int = EMBEDDING_DIMENSION
+
+    @field_validator("embedding_dimension")
+    @classmethod
+    def _validate_embedding_dimension(cls, value: int) -> int:
+        if value != EMBEDDING_DIMENSION:
+            raise EmbeddingDimensionError(
+                f"Configured embedding_dimension must be {EMBEDDING_DIMENSION}, got {value}."
+            )
+        return value
