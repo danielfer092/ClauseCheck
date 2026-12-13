@@ -1,0 +1,30 @@
+norm_name: "AEPD AI Guidelines"
+source_type: "public_law"
+hierarchy_level: 3
+default_valid_from: "2020-02-01"
+default_valid_until: null
+clauses:
+  - article_ref: "Section 3.1"
+    section_path: "Guidance on AI-Based Processing > Lawfulness and Transparency"
+    cross_references: []
+    content: >-
+      Controllers deploying AI components that process personal data must document the specific
+      legal basis prior to model training or inference, disclose automated logic and meaningful
+      consequences to data subjects, and avoid repurposing datasets without fresh compatibility
+      analysis.
+
+  - article_ref: "Section 4.2"
+    section_path: "Guidance on AI-Based Processing > Data Minimisation and Third-Party LLM APIs"
+    cross_references: ["Section 3.1"]
+    content: >-
+      Sending unmasked personal identifiers or special-category biometric attributes to external
+      third-party inference APIs without verified Data Processing Agreements, transfer safeguards,
+      and PII redaction violates data minimisation and security-by-design obligations.
+
+  - article_ref: "Section 5.1"
+    section_path: "Guidance on AI-Based Processing > Human Oversight and DPIA"
+    cross_references: ["Section 3.1", "Section 4.2"]
+    content: >-
+      Automated scoring, profiling, or biometric verification systems require a documented Data
+      Protection Impact Assessment and meaningful human-in-the-loop review capable of overriding
+      algorithmic outputs before adverse decisions take effect.

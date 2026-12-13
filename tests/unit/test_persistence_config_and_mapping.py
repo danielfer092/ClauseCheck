@@ -56,12 +56,16 @@ def test_normative_chunk_model_round_trip_and_missing_embedding_guard() -> None:
         valid_from=date(2026, 1, 1),
         valid_until=date(2026, 12, 31),
         cross_references=["Sec. 4.3", "GDPR Art. 32"],
+        source_document="policies/acme_security.yaml",
+        section_path="Section 4 > External AI Controls",
         content="External LLM calls must be approved.",
         embedding=embedding,
     )
     model = NormativeChunkModel.from_domain(bounded)
     restored = model.to_domain()
     assert restored == bounded
+    assert restored.source_document == "policies/acme_security.yaml"
+    assert restored.section_path == "Section 4 > External AI Controls"
 
     open_ended = NormativeChunk(
         id=uuid4(),
@@ -103,6 +107,10 @@ def test_init_db_sql_contains_idempotent_schema_constraints_and_indexes() -> Non
         "idx_normative_chunks_cross_refs_gin",
         "idx_normative_chunks_tenant_temporal",
         "idx_normative_chunks_norm_article",
+        "source_document TEXT NULL",
+        "section_path TEXT NULL",
+        "ADD COLUMN IF NOT EXISTS source_document TEXT NULL",
+        "ADD COLUMN IF NOT EXISTS section_path TEXT NULL",
     ]
     for fragment in required_fragments:
         assert fragment in sql, f"Missing expected SQL DDL fragment: {fragment}"

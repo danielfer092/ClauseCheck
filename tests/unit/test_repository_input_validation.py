@@ -122,3 +122,44 @@ async def test_find_by_article_refs_input_guards() -> None:
 
     assert await repo.find_by_article_refs("acme", "EU AI Act", [], as_of) == []
     assert await repo.find_by_article_refs("acme", "EU AI Act", [" ", "\t"], as_of) == []
+
+
+async def test_find_by_article_refs_canonicalizes_input_references() -> None:
+    """Canonicalize article_refs prior to executing SQL IN predicate."""
+    captured_params: list[object] = []
+
+    class _EmptyScalars:
+        def all(self) -> list[Any]:
+            return []
+
+    class _EmptyResult:
+        def scalars(self) -> _EmptyScalars:
+            return _EmptyScalars()
+
+    class _RecordingSession:
+        async def __aenter__(self) -> _RecordingSession:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def execute(self, stmt: Any) -> _EmptyResult:
+            compiled = stmt.compile()
+            captured_params.append(dict(compiled.params))
+            return _EmptyResult()
+
+    def _recording_factory() -> _RecordingSession:
+        return _RecordingSession()
+
+    factory: Any = _recording_factory
+    repo = PostgresNormativeRepository(session_factory=factory)
+    await repo.find_by_article_refs(
+        "acme",
+        "EU AI Act",
+        ["Anexo III", "Article 5.1.a", "annex iii"],
+        date(2026, 8, 2),
+    )
+
+    assert len(captured_params) == 1
+    param_values = list(captured_params[0].values())  # type: ignore[union-attr]
+    assert ["Annex III", "Art. 5(1)(a)"] in param_values

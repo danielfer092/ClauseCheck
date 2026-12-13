@@ -18,6 +18,7 @@ from domain.entities.normative_chunk import (
     validate_embedding_vector,
 )
 from domain.exceptions import InvalidQueryError, TenantIsolationViolationError
+from domain.services.reference_canonicalizer import canonicalize_article_ref
 from infrastructure.persistence.postgres.models import NormativeChunkModel
 
 _HYBRID_SEARCH_SQL = """
@@ -118,6 +119,8 @@ class PostgresNormativeRepository:
                     valid_from=model.valid_from,
                     valid_until=model.valid_until,
                     cross_references=model.cross_references,
+                    source_document=model.source_document,
+                    section_path=model.section_path,
                     content=model.content,
                     embedding=model.embedding,
                 )
@@ -128,6 +131,8 @@ class PostgresNormativeRepository:
                         "hierarchy_level": insert_stmt.excluded.hierarchy_level,
                         "valid_until": insert_stmt.excluded.valid_until,
                         "cross_references": insert_stmt.excluded.cross_references,
+                        "source_document": insert_stmt.excluded.source_document,
+                        "section_path": insert_stmt.excluded.section_path,
                         "content": insert_stmt.excluded.content,
                         "embedding": insert_stmt.excluded.embedding,
                         "updated_at": func.now(),
@@ -200,7 +205,11 @@ class PostgresNormativeRepository:
         """Resolve active cross-referenced articles for norm_name under tenant isolation."""
         clean_tenant = _require_tenant_id(tenant_id)
         clean_norm = _require_query_text(norm_name, "norm_name")
-        clean_refs = list(dict.fromkeys(ref.strip() for ref in article_refs if ref.strip()))
+        clean_refs = list(
+            dict.fromkeys(
+                canonicalize_article_ref(ref) for ref in article_refs if ref.strip()
+            )
+        )
         if not clean_refs:
             return []
 

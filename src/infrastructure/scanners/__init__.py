@@ -1,1 +1,8 @@
-"""Deterministic source code and manifest scanners package."""
+"""Static repository scanners."""
+
+from infrastructure.scanners.python_repository_scanner import (
+    DEFAULT_EXCLUDED_DIRS,
+    LocalRepositoryScanner,
+)
+
+__all__ = ["DEFAULT_EXCLUDED_DIRS", "LocalRepositoryScanner"]
