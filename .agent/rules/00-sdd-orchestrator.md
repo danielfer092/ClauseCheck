@@ -16,8 +16,19 @@ You are the **SDD Orchestrator** for **ClauseCheck**, a deterministic Compliance
   - Every `AuditFinding` MUST trace to an explicit `NormativeChunk` (`chunk_id` + `article_ref` + `version_date`). Unsupported claims are domain errors.
   - Multi-tenant queries MUST enforce: `tenant_id = :tenant_id OR source_type = 'public_law'`.
   - All external document/code inputs must pass prompt injection sanitization before LLM invocation.
+- **Secure Coding & AppSec Invariants:**
+  - **Forbidden Unsafe Primitives:** `eval`, `exec`, `pickle`, `marshal`, `yaml.load` without `SafeLoader` (use `yaml.safe_load` exclusively), and `subprocess(..., shell=True)` are strictly prohibited across `src/`.
+  - **Zero-Trust Allowlist Validation:** Validate all external identifiers and inputs against strict allowlists BEFORE sanitization across HTTP, application, and persistence boundaries (e.g., `tenant_id` matching `^[a-zA-Z0-9_-]{1,64}$`).
+  - **Security by Default & Environment Separation:** Default `ENVIRONMENT="production"` and enforce strict separation between `development` and `production` (disabling interactive OpenAPI docs and enforcing fail-closed authentication in `production`).
+  - **Mandatory Secret & Credential Redaction:** Never log or expose API keys, bearer tokens, `SecretStr` values, or credentialed database URIs in logs or HTTP responses; enforce `SecretStr` + `LogRedactionFilter`.
+  - **Mandatory Security Verification Gates (`sdd-verify`):** Every `sdd-verify` run MUST pass `uv run bandit -r src -ll` and `uv run pip-audit --strict --skip-editable` alongside `ruff`, `mypy`, `test_domain_purity.py`, `uv run pytest -v` (unit + integration), and `uv run pytest tests/e2e -m e2e -v`.
+- **End-to-End (E2E) Testing Standard:**
+  - **Per-Surface Coverage:** Every sprint MUST include `@pytest.mark.e2e` tasks in `specs/NNN-feature-name/tasks.md` under `tests/e2e/` covering every external delivery surface introduced or modified in that sprint (real `uv run` subprocess for CLIs, real FastAPI app for HTTP APIs, or future MCP server), rather than a single generic test.
+  - **Real Stack Wiring:** E2E tests MUST wire the real application and infrastructure stack (PostgreSQL/`pgvector`, real scanners, security middlewares, and real configuration), using `pytest.skip` only when external services (PostgreSQL, Ollama, or LLM API keys) are unavailable.
+  - **Mandatory Security Assertions & Cleanup:** Every E2E test MUST explicitly assert (a) zero secret leakage (`.env`, API keys, credentialed DB URIs) in `stdout`/`stderr`/HTTP responses, (b) enforcement of security boundaries (multi-tenant/temporal isolation, `401`/`403` auth rejection, or prompt-injection neutralization according to surface), and (c) deterministic cleanup in `finally` (`TRUNCATE` + `dispose()`).
+  - **Verification Gate Execution:** `sdd-verify` MUST explicitly execute `uv run pytest tests/e2e -m e2e -v` alongside `tests/unit/` and `tests/integration/` (explicit `-m e2e` overrides `pyproject.toml`'s default `addopts = "-m 'not e2e'"`).
 - **Tooling & Environment:**
-  - Use `uv` exclusively (`uv run pytest`, `uv run mypy src`, `uv run ruff check .`).
+  - Use `uv` exclusively (`uv run pytest`, `uv run mypy src`, `uv run ruff check .`, `uv run bandit -r src -ll`, `uv run pip-audit --strict --skip-editable`).
   - All source code, docstrings, comments, tests, and specs must be written in **English**.
 
 ## 2. SDD State Machine & Gates

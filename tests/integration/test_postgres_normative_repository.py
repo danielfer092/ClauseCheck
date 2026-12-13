@@ -15,6 +15,7 @@ from domain.entities.normative_chunk import (
     NormativeChunk,
     SourceType,
 )
+from domain.exceptions import TenantIsolationViolationError
 from infrastructure.persistence.postgres.database import DatabaseManager
 from infrastructure.persistence.postgres.normative_repository import PostgresNormativeRepository
 
@@ -270,15 +271,26 @@ async def test_db_check_constraints_and_sql_injection_safety(
     )
     await repository.upsert_chunks([private_chunk])
 
+    with pytest.raises(TenantIsolationViolationError):
+        await repository.hybrid_search(
+            tenant_id="' OR '1'='1",
+            query_text="Confidential",
+            query_embedding=_basis_embedding(2),
+            as_of_date=date(2026, 6, 1),
+            limit=10,
+        )
+    with pytest.raises(TenantIsolationViolationError):
+        await repository.get_by_id(private_chunk.id, "' OR '1'='1")
+
     injected_results = await repository.hybrid_search(
-        tenant_id="' OR '1'='1",
+        tenant_id="other-tenant",
         query_text="Confidential'; DROP TABLE normative_chunks; --",
         query_embedding=_basis_embedding(2),
         as_of_date=date(2026, 6, 1),
         limit=10,
     )
     assert injected_results == []
-    assert await repository.get_by_id(private_chunk.id, "' OR '1'='1") is None
+    assert await repository.get_by_id(private_chunk.id, "secret-tenant") is not None
 
 
 async def test_idempotent_upsert_preserves_id_and_updates_in_place(

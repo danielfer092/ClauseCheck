@@ -8,3 +8,7 @@ This directory documents transversal architectural decisions for **ClauseCheck**
 | [0002](0002-postgresql-pgvector-hybrid-rrf-and-tenant-isolation.md) | PostgreSQL + pgvector Hybrid RRF with CTE Tenant & Temporal Filtering | Accepted | Sprint 1+ |
 | [0003](0003-fixed-768-embedding-dimensionality-and-canonical-refs.md) | Fixed 768-Dimensional Embeddings and Canonical Article References | Accepted | Sprint 1–2 |
 | [0004](0004-zero-cost-ast-prefilter-before-llm-invocation.md) | Zero-Cost Deterministic AST Pre-Filter Before LLM Invocation | Accepted | Sprint 2–3 |
+| [0005](0005-random-nonce-xml-guardrails-and-fail-closed-grounding.md) | Random-Nonce XML Guardrails and Fail-Closed Citation Grounding | Accepted | Sprint 3–5 |
+
+Related security documentation: [`docs/security/threat-model.md`](../security/threat-model.md).
+| [ADR-0005](./0005-random-nonce-xml-guardrails-and-fail-closed-grounding.md) | Random-Nonce XML Guardrails and Fail-Closed Citation Grounding | Accepted | 2026-12-13 |

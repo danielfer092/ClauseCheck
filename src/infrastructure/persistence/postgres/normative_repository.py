@@ -11,13 +11,14 @@ from sqlalchemy import Date, Integer, String, bindparam, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from domain.entities.audit import validate_tenant_id
 from domain.entities.normative_chunk import (
     EMBEDDING_DIMENSION,
     NormativeChunk,
     SourceType,
     validate_embedding_vector,
 )
-from domain.exceptions import InvalidQueryError, TenantIsolationViolationError
+from domain.exceptions import InvalidQueryError
 from domain.services.reference_canonicalizer import canonicalize_article_ref
 from infrastructure.persistence.postgres.models import NormativeChunkModel
 
@@ -79,10 +80,7 @@ LIMIT :limit
 
 
 def _require_tenant_id(tenant_id: str) -> str:
-    cleaned = tenant_id.strip()
-    if not cleaned:
-        raise TenantIsolationViolationError("tenant_id must be a non-empty string.")
-    return cleaned
+    return validate_tenant_id(tenant_id)
 
 
 def _require_query_text(value: str, field_name: str) -> str:
@@ -227,6 +225,42 @@ class PostgresNormativeRepository:
             )
             .order_by(
                 NormativeChunkModel.hierarchy_level.asc(),
+                NormativeChunkModel.article_ref.asc(),
+                NormativeChunkModel.valid_from.desc(),
+                NormativeChunkModel.id.asc(),
+            )
+        )
+        async with self._session_factory() as session:
+            result = await session.execute(stmt)
+            rows = result.scalars().all()
+            return [row.to_domain() for row in rows]
+
+    async def find_public_law_by_article_refs(
+        self,
+        article_refs: Sequence[str],
+        as_of_date: date,
+    ) -> list[NormativeChunk]:
+        """Resolve active public_law chunks matching canonical article_refs across all norms."""
+        clean_refs = list(
+            dict.fromkeys(canonicalize_article_ref(ref) for ref in article_refs if ref.strip())
+        )
+        if not clean_refs:
+            return []
+
+        stmt = (
+            select(NormativeChunkModel)
+            .where(
+                NormativeChunkModel.source_type == SourceType.PUBLIC_LAW.value,
+                NormativeChunkModel.article_ref.in_(clean_refs),
+                NormativeChunkModel.valid_from <= as_of_date,
+                or_(
+                    NormativeChunkModel.valid_until.is_(None),
+                    NormativeChunkModel.valid_until >= as_of_date,
+                ),
+            )
+            .order_by(
+                NormativeChunkModel.hierarchy_level.asc(),
+                NormativeChunkModel.norm_name.asc(),
                 NormativeChunkModel.article_ref.asc(),
                 NormativeChunkModel.valid_from.desc(),
                 NormativeChunkModel.id.asc(),

@@ -38,6 +38,13 @@ class _InMemoryStub:
     ) -> list[NormativeChunk]:
         return []
 
+    async def find_public_law_by_article_refs(
+        self,
+        article_refs: Sequence[str],
+        as_of_date: date,
+    ) -> list[NormativeChunk]:
+        return []
+
 
 def test_normative_repository_is_runtime_checkable_protocol() -> None:
     """Verify NormativeRepository is a runtime_checkable Protocol satisfied by stub."""
@@ -60,6 +67,7 @@ def test_normative_repository_declares_expected_async_signatures() -> None:
             "limit",
         ],
         "find_by_article_refs": ["self", "tenant_id", "norm_name", "article_refs", "as_of_date"],
+        "find_public_law_by_article_refs": ["self", "article_refs", "as_of_date"],
     }
 
     for method_name, param_names in expected_params.items():

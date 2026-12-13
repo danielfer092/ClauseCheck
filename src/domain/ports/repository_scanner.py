@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from domain.entities.audit import InlineRepositoryPayload
 from domain.entities.prefilter import RepositoryScanSnapshot
 
 
@@ -13,4 +14,13 @@ class RepositoryScanner(Protocol):
 
     async def scan(self, repository_path: str) -> RepositoryScanSnapshot:
         """Statically inspect Python AST, manifests, env templates, and intent docs."""
+        ...
+
+
+@runtime_checkable
+class InlineArtifactScanner(Protocol):
+    """Asynchronous static scanner for bounded in-memory repository payloads (zero disk I/O)."""
+
+    async def scan_inline(self, payload: InlineRepositoryPayload) -> RepositoryScanSnapshot:
+        """Analyze inline Python AST, manifests, and env templates without filesystem access."""
         ...

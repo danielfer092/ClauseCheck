@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from domain.entities.audit import InlineRepositoryPayload
 from domain.entities.prefilter import (
     AiManifestIntent,
     DependencyEntry,
@@ -307,6 +308,26 @@ def _inspect_python_file(
         )
         return False
 
+    return _inspect_python_source(
+        source,
+        rel_path,
+        imports,
+        dynamic_imports,
+        sdk_calls,
+        docstrings,
+        warnings,
+    )
+
+
+def _inspect_python_source(
+    source: str,
+    rel_path: str,
+    imports: list[ExtractedImport],
+    dynamic_imports: list[DynamicImportCall],
+    sdk_calls: list[SdkCallPattern],
+    docstrings: list[DocstringEntry],
+    warnings: list[ScanWarning],
+) -> bool:
     try:
         tree = ast.parse(source, filename=rel_path)
     except SyntaxError as exc:
@@ -316,6 +337,15 @@ def _inspect_python_file(
                 source_file=rel_path,
                 line_number=exc.lineno if exc.lineno and exc.lineno >= 1 else None,
                 message=f"Python SyntaxError: {exc.msg}",
+            )
+        )
+        return False
+    except (ValueError, RecursionError, MemoryError) as exc:
+        warnings.append(
+            ScanWarning(
+                code=ScanWarningCode.SYNTAX_ERROR,
+                source_file=rel_path,
+                message=f"Python AST inspection aborted ({type(exc).__name__}): {exc}",
             )
         )
         return False
@@ -642,6 +672,100 @@ def _scan_repository_sync(
             module_docstrings=docstrings,
         ),
     )
+
+
+class InMemoryArtifactScanner:
+    """Zero-disk static Python scanner for bounded in-memory repository payloads."""
+
+    def __init__(
+        self,
+        *,
+        max_file_bytes: int = 262_144,
+        max_readme_chars: int = 8_000,
+    ) -> None:
+        self._max_file_bytes = max_file_bytes
+        self._max_readme_chars = max_readme_chars
+
+    async def scan_inline(self, payload: InlineRepositoryPayload) -> RepositoryScanSnapshot:
+        """Analyze inline Python AST, manifests, and env templates without disk access."""
+        imports: list[ExtractedImport] = []
+        dynamic_imports: list[DynamicImportCall] = []
+        sdk_calls: list[SdkCallPattern] = []
+        dependencies: list[DependencyEntry] = []
+        env_keys: list[EnvKeyEntry] = []
+        docstrings: list[DocstringEntry] = []
+        warnings: list[ScanWarning] = []
+        manifest_intent: AiManifestIntent | None = None
+        manifest_free_text: dict[str, str] = {}
+        readme_excerpt: str | None = None
+        scanned_python_files = 0
+
+        for artifact in sorted(payload.files, key=lambda item: item.path):
+            rel_path = artifact.path
+            filename = rel_path.rsplit("/", maxsplit=1)[-1]
+            lower_name = filename.lower()
+            is_root = "/" not in rel_path
+
+            if _is_excluded_env_name(filename):
+                continue
+
+            file_size = len(artifact.content.encode("utf-8"))
+            if file_size > self._max_file_bytes:
+                warnings.append(
+                    ScanWarning(
+                        code=ScanWarningCode.FILE_TOO_LARGE,
+                        source_file=rel_path,
+                        message=(
+                            f"File exceeds {self._max_file_bytes} bytes limit ({file_size} bytes)."
+                        ),
+                    )
+                )
+                continue
+
+            if lower_name.endswith(".py"):
+                if _inspect_python_source(
+                    artifact.content,
+                    rel_path,
+                    imports,
+                    dynamic_imports,
+                    sdk_calls,
+                    docstrings,
+                    warnings,
+                ):
+                    scanned_python_files += 1
+            elif is_root and lower_name == "pyproject.toml":
+                _parse_pyproject_text(artifact.content, rel_path, dependencies, warnings)
+            elif lower_name == "requirements.txt" or (
+                lower_name.startswith("requirements-") and lower_name.endswith(".txt")
+            ):
+                _parse_requirements_text(artifact.content, rel_path, dependencies)
+            elif lower_name in _ENV_TEMPLATE_NAMES:
+                _parse_env_template_text(artifact.content, rel_path, env_keys)
+            elif is_root and lower_name in _MANIFEST_NAMES and manifest_intent is None:
+                manifest_intent, manifest_free_text = _parse_ai_manifest_text(
+                    artifact.content,
+                    rel_path,
+                    warnings,
+                )
+            elif is_root and lower_name == "readme.md" and readme_excerpt is None:
+                readme_excerpt = artifact.content[: self._max_readme_chars]
+
+        return RepositoryScanSnapshot(
+            repository_root_name=payload.repository_name,
+            scanned_python_files=scanned_python_files,
+            imports=imports,
+            dynamic_imports=dynamic_imports,
+            sdk_calls=sdk_calls,
+            dependencies=dependencies,
+            env_keys=env_keys,
+            manifest_intent=manifest_intent,
+            warnings=warnings,
+            untrusted_context=UntrustedContext(
+                readme_excerpt=readme_excerpt,
+                manifest_free_text=manifest_free_text,
+                module_docstrings=docstrings,
+            ),
+        )
 
 
 class LocalRepositoryScanner:

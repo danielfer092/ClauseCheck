@@ -74,6 +74,13 @@ class _FakeNormativeRepository:
     ) -> list[NormativeChunk]:
         return []
 
+    async def find_public_law_by_article_refs(
+        self,
+        article_refs: Sequence[str],
+        as_of_date: date,
+    ) -> list[NormativeChunk]:
+        return []
+
 
 def _sample_public_doc() -> ParsedLegalDocument:
     return ParsedLegalDocument(

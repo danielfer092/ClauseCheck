@@ -163,3 +163,63 @@ async def test_find_by_article_refs_canonicalizes_input_references() -> None:
     assert len(captured_params) == 1
     param_values = list(captured_params[0].values())  # type: ignore[union-attr]
     assert ["Annex III", "Art. 5(1)(a)"] in param_values
+
+
+@pytest.mark.parametrize("bad_tenant", ["../admin", "tenant;DROP", "acme corp", "a" * 65])
+async def test_repository_rejects_malformed_tenant_id_allowlist(bad_tenant: str) -> None:
+    """Zero-trust tenant_id allowlist blocks invalid identifiers prior to DB access."""
+    repo = _make_repo()
+    valid_vec = _valid_embedding()
+    as_of = date(2026, 8, 2)
+
+    with pytest.raises(TenantIsolationViolationError):
+        await repo.get_by_id(uuid4(), bad_tenant)
+
+    with pytest.raises(TenantIsolationViolationError):
+        await repo.hybrid_search(bad_tenant, "biometrics", valid_vec, as_of)
+
+    with pytest.raises(TenantIsolationViolationError):
+        await repo.find_by_article_refs(bad_tenant, "EU AI Act", ["Art. 6"], as_of)
+
+
+async def test_find_public_law_by_article_refs_guards_and_canonicalizes() -> None:
+    """Short-circuit empty refs and canonicalize + bind public_law filter before DB query."""
+    empty_repo = _make_repo()
+    as_of = date(2026, 8, 2)
+    assert await empty_repo.find_public_law_by_article_refs([], as_of) == []
+    assert await empty_repo.find_public_law_by_article_refs(["  ", "\n"], as_of) == []
+
+    captured_params: list[dict[str, Any]] = []
+
+    class _EmptyScalars:
+        def all(self) -> list[Any]:
+            return []
+
+    class _EmptyResult:
+        def scalars(self) -> _EmptyScalars:
+            return _EmptyScalars()
+
+    class _RecordingSession:
+        async def __aenter__(self) -> _RecordingSession:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def execute(self, stmt: Any) -> _EmptyResult:
+            compiled = stmt.compile()
+            captured_params.append(dict(compiled.params))
+            return _EmptyResult()
+
+    factory: Any = lambda: _RecordingSession()  # noqa: E731
+    repo = PostgresNormativeRepository(session_factory=factory)
+    await repo.find_public_law_by_article_refs(
+        ["Anexo III", "Article 15", "annex iii"],
+        as_of,
+    )
+
+    assert len(captured_params) == 1
+    param_values = list(captured_params[0].values())
+    assert ["Annex III", "Art. 15"] in param_values
+    assert SourceType.PUBLIC_LAW.value in param_values
+    assert as_of in param_values

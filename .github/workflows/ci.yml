@@ -105,13 +105,26 @@ jobs:
           enable-cache: true
           python-version: "3.12"
 
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+
       - name: Run Bandit SAST
-        run: uvx bandit -c pyproject.toml -r src -ll
+        run: uv run bandit -c pyproject.toml -r src -ll
 
       - name: Audit locked dependencies with pip-audit
-        run: |
-          uv export --frozen --no-hashes --no-emit-project --output-file /tmp/requirements-audit.txt
-          uvx pip-audit -r /tmp/requirements-audit.txt --no-deps
+        run: uv run pip-audit --strict --skip-editable
+
+      - name: Build hardened Docker image
+        run: docker build -t clausecheck:ci .
+
+      - name: Scan Docker image for HIGH/CRITICAL CVEs with Trivy
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          image-ref: "clausecheck:ci"
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: "HIGH,CRITICAL"
 
       - name: Scan for leaked secrets with Gitleaks
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
