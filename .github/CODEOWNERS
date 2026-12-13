@@ -1,0 +1,5 @@
+# Require explicit review from @danielfer092 on domain core, DB schema, CI, and legal corpus
+/src/domain/          @danielfer092
+/scripts/             @danielfer092
+/.github/workflows/   @danielfer092
+/data/legal_corpus/   @danielfer092
