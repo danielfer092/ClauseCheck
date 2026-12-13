@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality & Domain Purity
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+
+      - name: Lint with Ruff
+        run: uv run ruff check .
+
+      - name: Check formatting with Ruff
+        run: uv run ruff format --check .
+
+      - name: Type-check with mypy
+        run: uv run mypy src
+
+      - name: Verify hexagonal domain purity
+        run: uv run pytest tests/unit/test_domain_purity.py -v
+
+  tests:
+    name: Unit & PostgreSQL Integration Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: compliance
+          POSTGRES_PASSWORD: compliance
+          POSTGRES_DB: compliance_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U compliance -d compliance_db"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgresql+asyncpg://compliance:compliance@localhost:5432/compliance_db
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+
+      - name: Verify idempotent PostgreSQL schema initialization (2x)
+        env:
+          PGPASSWORD: compliance
+        run: |
+          command -v psql >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          psql -h localhost -U compliance -d compliance_db -v ON_ERROR_STOP=1 -f scripts/init-db.sql
+          psql -h localhost -U compliance -d compliance_db -v ON_ERROR_STOP=1 -f scripts/init-db.sql
+
+      - name: Run unit and integration tests with coverage gate (>=85%)
+        run: uv run pytest tests/unit tests/integration --cov=src --cov-report=term-missing --cov-fail-under=85 -v
+
+  security:
+    name: Security (SAST, Dependency Audit, Secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history for secret scanning
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Run Bandit SAST
+        run: uvx bandit -c pyproject.toml -r src -ll
+
+      - name: Audit locked dependencies with pip-audit
+        run: |
+          uv export --frozen --no-hashes --no-emit-project --output-file /tmp/requirements-audit.txt
+          uvx pip-audit -r /tmp/requirements-audit.txt --no-deps
+
+      - name: Scan for leaked secrets with Gitleaks
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

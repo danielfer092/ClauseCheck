@@ -99,8 +99,7 @@ class PostgresNormativeRepository:
         self._session_factory = session_factory
 
     async def upsert_chunks(self, chunks: Sequence[NormativeChunk]) -> list[UUID]:
-        """Persist or update chunks idempotently by (tenant_id, norm_name, article_ref, valid_from).
-        """
+        """Upsert chunks idempotently by (tenant_id, norm_name, article_ref, valid_from)."""
         if not chunks:
             return []
 
@@ -206,9 +205,7 @@ class PostgresNormativeRepository:
         clean_tenant = _require_tenant_id(tenant_id)
         clean_norm = _require_query_text(norm_name, "norm_name")
         clean_refs = list(
-            dict.fromkeys(
-                canonicalize_article_ref(ref) for ref in article_refs if ref.strip()
-            )
+            dict.fromkeys(canonicalize_article_ref(ref) for ref in article_refs if ref.strip())
         )
         if not clean_refs:
             return []

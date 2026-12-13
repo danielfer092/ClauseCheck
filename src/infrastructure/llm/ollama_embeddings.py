@@ -53,9 +53,7 @@ class OllamaEmbeddingProvider:
                 min=self._retry_min_seconds,
                 max=self._retry_max_seconds,
             ),
-            retry=retry_if_not_exception_type(
-                (EmbeddingDimensionError, EmbeddingProviderError)
-            ),
+            retry=retry_if_not_exception_type((EmbeddingDimensionError, EmbeddingProviderError)),
             reraise=True,
         )
 

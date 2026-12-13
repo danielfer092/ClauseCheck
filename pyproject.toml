@@ -25,6 +25,7 @@ dependencies = [
 dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
     "mypy>=1.13.0",
     "ruff>=0.7.0",
     "types-PyYAML>=6.0.12",
@@ -33,6 +34,7 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+extend-exclude = ["specs", "docs", ".agent"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
@@ -58,3 +60,7 @@ addopts = "-m 'not e2e'"
 markers = [
     "e2e: End-to-end tests requiring live DB/provider or subprocess CLI execution.",
 ]
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv", "scripts", "specs", "docs"]
+targets = ["src"]
