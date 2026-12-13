@@ -17,6 +17,10 @@ from domain.exceptions import (
     TemporalValidityError,
     TenantIsolationViolationError,
 )
+from domain.services.reference_canonicalizer import (
+    canonicalize_article_ref,
+    canonicalize_cross_references,
+)
 
 GLOBAL_TENANT_ID: Final[str] = "global"
 EMBEDDING_DIMENSION: Final[int] = 768
@@ -92,6 +96,8 @@ class NormativeChunk(BaseModel):
     valid_from: date
     valid_until: date | None = None
     cross_references: list[str] = Field(default_factory=list)
+    source_document: str | None = None
+    section_path: str | None = None
     content: str
     embedding: list[float] | None = None
 
@@ -102,9 +108,24 @@ class NormativeChunk(BaseModel):
             raise TenantIsolationViolationError("tenant_id must be a string.")
         return _require_non_empty(value, "tenant_id", TenantIsolationViolationError)
 
-    @field_validator("norm_name", "article_ref", "content", mode="before")
+    @field_validator("article_ref", mode="before")
+    @classmethod
+    def _validate_article_ref(cls, value: object) -> str:
+        return canonicalize_article_ref(value)  # type: ignore[arg-type]
+
+    @field_validator("norm_name", "content", mode="before")
     @classmethod
     def _validate_required_text(cls, value: object, info: object) -> str:
+        field_name = getattr(info, "field_name", "field")
+        if not isinstance(value, str):
+            raise InvalidNormativeChunkError(f"{field_name} must be a string.")
+        return _require_non_empty(value, field_name, InvalidNormativeChunkError)
+
+    @field_validator("source_document", "section_path", mode="before")
+    @classmethod
+    def _validate_optional_provenance(cls, value: object, info: object) -> str | None:
+        if value is None:
+            return None
         field_name = getattr(info, "field_name", "field")
         if not isinstance(value, str):
             raise InvalidNormativeChunkError(f"{field_name} must be a string.")
@@ -117,16 +138,7 @@ class NormativeChunk(BaseModel):
             return []
         if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
             raise InvalidNormativeChunkError("cross_references must be a sequence of strings.")
-        seen: set[str] = set()
-        normalized: list[str] = []
-        for item in value:
-            if not isinstance(item, str):
-                raise InvalidNormativeChunkError("cross_references entries must be strings.")
-            cleaned = item.strip()
-            if cleaned and cleaned not in seen:
-                seen.add(cleaned)
-                normalized.append(cleaned)
-        return normalized
+        return canonicalize_cross_references(value)
 
     @field_validator("embedding", mode="before")
     @classmethod
@@ -137,6 +149,11 @@ class NormativeChunk(BaseModel):
 
     @model_validator(mode="after")
     def _validate_cross_field_invariants(self) -> NormativeChunk:
+        if self.cross_references:
+            filtered = [ref for ref in self.cross_references if ref != self.article_ref]
+            if len(filtered) != len(self.cross_references):
+                object.__setattr__(self, "cross_references", filtered)
+
         if self.valid_until is not None and self.valid_until < self.valid_from:
             raise TemporalValidityError(
                 f"valid_until ({self.valid_until}) cannot precede valid_from ({self.valid_from})."

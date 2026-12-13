@@ -1,0 +1,127 @@
+norm_name: "EU AI Act"
+source_type: "public_law"
+hierarchy_level: 1
+default_valid_from: "2026-08-02"
+default_valid_until: null
+clauses:
+  - article_ref: "Art. 4"
+    section_path: "Chapter I > General Provisions > AI Literacy"
+    valid_from: "2025-02-02"
+    cross_references: []
+    content: >-
+      Providers and deployers of AI systems shall take measures to ensure, to their best extent,
+      a sufficient level of AI literacy of their staff and other persons dealing with the operation
+      and use of AI systems on their behalf, taking into account their technical knowledge,
+      experience, education and training and the context the AI systems are to be used in.
+
+  - article_ref: "Art. 5(1)(a)"
+    section_path: "Chapter II > Prohibited AI Practices > Subliminal Manipulation"
+    valid_from: "2025-02-02"
+    cross_references: []
+    content: >-
+      The placing on the market, the putting into service or the use of an AI system that deploys
+      subliminal techniques beyond a person's consciousness or purposefully manipulative or
+      deceptive techniques with the objective or effect of materially distorting behavior and
+      causing significant harm is prohibited.
+
+  - article_ref: "Art. 5(1)(g)"
+    section_path: "Chapter II > Prohibited AI Practices > Biometric Categorisation"
+    valid_from: "2025-02-02"
+    cross_references: ["Annex III"]
+    content: >-
+      Biometric categorisation systems that categorise individually natural persons based on their
+      biometric data to deduce or infer their race, political opinions, trade union membership,
+      religious or philosophical beliefs, sex life or sexual orientation are prohibited, subject to
+      limited law enforcement exceptions.
+
+  - article_ref: "Art. 51"
+    section_path: "Chapter V > General-Purpose AI Models > Classification of Systemic Risk"
+    valid_from: "2025-08-02"
+    cross_references: ["Art. 53"]
+    content: >-
+      A general-purpose AI model shall be classified as a general-purpose AI model with systemic
+      risk if it has high impact capabilities evaluated on the basis of appropriate technical tools
+      and methodologies, or pursuant to a Commission decision.
+
+  - article_ref: "Art. 53"
+    section_path: "Chapter V > General-Purpose AI Models > Provider Obligations"
+    valid_from: "2025-08-02"
+    cross_references: ["Art. 51"]
+    content: >-
+      Providers of general-purpose AI models shall draw up and keep up-to-date technical
+      documentation of the model, provide information and documentation to downstream providers,
+      put in place a policy to comply with Union copyright law, and publish a sufficiently detailed
+      summary about the content used for training.
+
+  - article_ref: "Art. 6(1)"
+    section_path: "Chapter III > Section 1 > High-Risk AI Embedded in Regulated Products"
+    valid_from: "2027-08-02"
+    cross_references: ["Annex I"]
+    content: >-
+      Irrespective of whether an AI system is placed on the market or put into service independently
+      from the products referred to in Annex I, that AI system shall be considered to be high-risk
+      where the AI system is intended to be used as a safety component of a product covered by
+      Union harmonisation legislation listed in Annex I and is required to undergo a third-party
+      conformity assessment.
+
+  - article_ref: "Art. 6(2)"
+    section_path: "Chapter III > Section 1 > Standalone High-Risk AI Systems"
+    valid_from: "2026-08-02"
+    cross_references: ["Annex III"]
+    content: >-
+      In addition to the high-risk AI systems referred to in Article 6(1), AI systems referred to
+      in Annex III shall be considered to be high-risk unless the AI system does not pose a
+      significant risk of harm to the health, safety or fundamental rights of natural persons,
+      including by not materially influencing the outcome of decision making.
+
+  - article_ref: "Art. 9"
+    section_path: "Chapter III > Section 2 > Risk Management System"
+    valid_from: "2026-08-02"
+    cross_references: ["Art. 6(2)"]
+    content: >-
+      A risk management system shall be established, implemented, documented and maintained in
+      relation to high-risk AI systems as a continuous iterative process planned and run throughout
+      the entire lifecycle of a high-risk AI system, identifying and analysing known and reasonably
+      foreseeable risks and adopting targeted risk management measures.
+
+  - article_ref: "Art. 14"
+    section_path: "Chapter III > Section 2 > Human Oversight"
+    valid_from: "2026-08-02"
+    cross_references: ["Art. 6(2)", "Art. 9"]
+    content: >-
+      High-risk AI systems shall be designed and developed in such a way, including with
+      appropriate human-machine interface tools, that they can be effectively overseen by natural
+      persons during the period in which they are in use, enabling individuals to understand
+      capacities and limitations, avoid automation bias, and intervene or interrupt the system.
+
+  - article_ref: "Art. 50"
+    section_path: "Chapter IV > Transparency Obligations for Providers and Deployers"
+    valid_from: "2026-08-02"
+    cross_references: []
+    content: >-
+      Providers shall ensure that AI systems intended to interact directly with natural persons are
+      designed and developed in such a way that the natural persons concerned are informed that
+      they are interacting with an AI system, and providers of AI systems generating synthetic
+      audio, image, video or text content shall ensure outputs are marked in a machine-readable
+      format and detectable as artificially generated or manipulated.
+
+  - article_ref: "Annex I"
+    section_path: "Annex I > Union Harmonisation Legislation"
+    valid_from: "2027-08-02"
+    cross_references: ["Art. 6(1)"]
+    content: >-
+      List of Union harmonisation legislation governing products requiring third-party conformity
+      assessment, including machinery, toys, lifts, radio equipment, medical devices, in vitro
+      diagnostic medical devices, civil aviation, motor vehicles, and railway interoperability.
+
+  - article_ref: "Annex III"
+    section_path: "Annex III > High-Risk AI Systems Referred to in Article 6(2)"
+    valid_from: "2026-08-02"
+    cross_references: ["Art. 6(2)", "Art. 9", "Art. 14"]
+    content: >-
+      High-risk AI systems pursuant to Article 6(2) include: (1) Biometrics, including remote
+      biometric identification, biometric categorisation, and emotion recognition; (2) Critical
+      infrastructure; (3) Education and vocational training; (4) Employment, workers management
+      and access to self-employment; (5) Access to essential private and public services such as
+      creditworthiness and risk assessment; (6) Law enforcement; (7) Migration and border control;
+      (8) Administration of justice and democratic processes.

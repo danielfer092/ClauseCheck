@@ -1,0 +1,36 @@
+norm_name: "Corporate Internal AI Governance Policy"
+source_type: "internal_policy"
+hierarchy_level: 4
+default_valid_from: "2026-01-01"
+default_valid_until: null
+clauses:
+  - article_ref: "Clause 1.1"
+    section_path: "Section 1 > Approved AI Providers (Superseded 2025 Baseline)"
+    valid_from: "2025-01-01"
+    valid_until: "2025-12-31"
+    cross_references: []
+    content: >-
+      Legacy baseline permitting experimental local Ollama endpoints only; superseded on
+      2026-01-01 by the enterprise Gemini and Azure OpenAI governance standard.
+
+  - article_ref: "Clause 1.1"
+    section_path: "Section 1 > Approved AI Providers (Shadow AI Control)"
+    valid_from: "2026-01-01"
+    valid_until: null
+    cross_references: ["Clause 2.1"]
+    content: >-
+      Production repositories may invoke external generative AI APIs exclusively through approved
+      enterprise providers declared in the tenant allowlist (for example, Gemini via enterprise
+      credentials or local Ollama). Integrating unapproved external providers such as personal
+      OpenAI, Anthropic, Groq, or DeepSeek keys constitutes Shadow AI and is prohibited.
+
+  - article_ref: "Clause 2.1"
+    section_path: "Section 2 > Mandatory Intent Manifest and Human Oversight"
+    valid_from: "2026-01-01"
+    valid_until: null
+    cross_references: ["Clause 1.1"]
+    content: >-
+      Every repository incorporating machine learning, computer vision, biometrics, or LLM SDKs
+      must maintain an ai-manifest.yaml declaring system_name, intended_purpose, approved_providers,
+      and human_oversight controls. Repositories lacking clear business intent must escalate for
+      manual compliance sign-off prior to release.

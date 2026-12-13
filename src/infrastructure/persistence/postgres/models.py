@@ -102,6 +102,8 @@ class NormativeChunkModel(Base):
         nullable=False,
         server_default=text("ARRAY[]::TEXT[]"),
     )
+    source_document: Mapped[str | None] = mapped_column(Text, nullable=True)
+    section_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[Any] = mapped_column(Vector(EMBEDDING_DIMENSION), nullable=False)
     search_vector: Mapped[Any] = mapped_column(
@@ -142,6 +144,8 @@ class NormativeChunkModel(Base):
             valid_from=chunk.valid_from,
             valid_until=chunk.valid_until,
             cross_references=list(chunk.cross_references),
+            source_document=chunk.source_document,
+            section_path=chunk.section_path,
             content=chunk.content,
             embedding=list(chunk.embedding),
         )
@@ -158,6 +162,8 @@ class NormativeChunkModel(Base):
             valid_from=self.valid_from,
             valid_until=self.valid_until,
             cross_references=list(self.cross_references),
+            source_document=self.source_document,
+            section_path=self.section_path,
             content=self.content,
             embedding=[float(value) for value in self.embedding],
         )

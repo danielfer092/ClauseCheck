@@ -190,3 +190,31 @@ def test_audit_finding_is_frozen_and_forbids_extra_fields() -> None:
             explanation="No risk.",
             extra_attr=123,  # type: ignore[call-arg]
         )
+
+
+def test_verify_finding_citation_matches_canonical_multilingual_variants() -> None:
+    """Verify canonical article_ref matching for lettered sub-clauses such as Art. 5(1)(a)."""
+    chunk = NormativeChunk(
+        id=uuid4(),
+        tenant_id="global",
+        source_type=SourceType.PUBLIC_LAW,
+        hierarchy_level=HierarchyLevel.EU_REGULATION,
+        norm_name="EU AI Act",
+        article_ref="Art. 5(1)(a)",
+        valid_from=date(2025, 2, 2),
+        content="Prohibited subliminal manipulation.",
+    )
+    candidate = AuditFinding(
+        risk_level=RiskLevel.UNACCEPTABLE,
+        source_file="src/manipulator.py",
+        evidence="subliminal_nudge()",
+        violated_clause_ref="Artículo 5 (1) (a)",
+        chunk_id=chunk.id,
+        version_date=chunk.valid_from,
+        explanation="Uses subliminal techniques.",
+        citation_verified=False,
+    )
+
+    verified = verify_finding_citation(candidate, [chunk])
+    assert verified.citation_verified is True
+    assert verified.chunk_id == chunk.id

@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS normative_chunks (
     valid_from DATE NOT NULL,
     valid_until DATE NULL,
     cross_references TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+    source_document TEXT NULL,
+    section_path TEXT NULL,
     content TEXT NOT NULL,
     embedding vector(768) NOT NULL,
     search_vector tsvector GENERATED ALWAYS AS (
@@ -69,3 +71,9 @@ CREATE INDEX IF NOT EXISTS idx_normative_chunks_tenant_temporal
 
 CREATE INDEX IF NOT EXISTS idx_normative_chunks_norm_article
     ON normative_chunks (norm_name, article_ref);
+
+ALTER TABLE normative_chunks
+    ADD COLUMN IF NOT EXISTS source_document TEXT NULL;
+
+ALTER TABLE normative_chunks
+    ADD COLUMN IF NOT EXISTS section_path TEXT NULL;

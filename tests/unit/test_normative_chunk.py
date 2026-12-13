@@ -267,3 +267,41 @@ def test_normative_chunk_is_frozen_and_forbids_extra_fields() -> None:
             content="Transparency obligations.",
             unexpected_field="nope",  # type: ignore[call-arg]
         )
+
+
+def test_normative_chunk_canonicalizes_refs_and_preserves_provenance() -> None:
+    """Canonicalize article_ref/cross_references, strip self_ref, and validate provenance."""
+    chunk = NormativeChunk(
+        tenant_id="global",
+        source_type=SourceType.PUBLIC_LAW,
+        hierarchy_level=HierarchyLevel.EU_REGULATION,
+        norm_name="EU AI Act",
+        article_ref="Article 5.1.a",
+        valid_from=date(2025, 2, 2),
+        cross_references=["Anexo III", "Art. 5(1)(a)", "Artículo 6 (2)", "annex iii"],
+        source_document="  data/legal_corpus/public/eu_ai_act_2024_1689.yaml  ",
+        section_path="  Chapter II > Prohibited AI Practices  ",
+        content="Prohibited AI practices.",
+    )
+    assert chunk.article_ref == "Art. 5(1)(a)"
+    assert chunk.cross_references == ["Annex III", "Art. 6(2)"]
+    assert chunk.source_document == "data/legal_corpus/public/eu_ai_act_2024_1689.yaml"
+    assert chunk.section_path == "Chapter II > Prohibited AI Practices"
+
+
+@pytest.mark.parametrize("field_name", ["source_document", "section_path"])
+def test_normative_chunk_rejects_blank_or_non_string_provenance(field_name: str) -> None:
+    """Reject blank or non-string optional provenance fields when provided."""
+    for bad_value in ("   ", 123):
+        kwargs: dict[str, object] = {
+            "tenant_id": "global",
+            "source_type": SourceType.PUBLIC_LAW,
+            "hierarchy_level": HierarchyLevel.EU_REGULATION,
+            "norm_name": "EU AI Act",
+            "article_ref": "Art. 5",
+            "valid_from": date(2025, 2, 2),
+            "content": "Prohibited AI practices.",
+            field_name: bad_value,
+        }
+        with pytest.raises(InvalidNormativeChunkError):
+            NormativeChunk(**kwargs)  # type: ignore[arg-type]
