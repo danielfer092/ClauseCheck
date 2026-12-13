@@ -43,3 +43,4 @@ gates:
 5. **Sub-Agent Effort & Model Tiering:**
    - Route `sdd-explore`, `sdd-spec`, `sdd-design`, and `sdd-verify` (high-reasoning architecture, specification, and adversarial security review) to high-reasoning models (`Gemini 4 Neon High` / `Claude Opus 5.5`).
    - Route `sdd-tasks` and `sdd-apply` (atomic TDD execution: `RED -> GREEN -> REFACTOR` backed by deterministic `pytest`/`mypy`/`ruff` checks) to fast, token-efficient coding models (`Gemini 4 Hydrogen Medium`, escalating to `Gemini 4 Carbon Medium` only if complex SQL/async debugging is required).
+   6. **Pre-PR Adversarial Review (`judgment-day`):** After `sdd-verify` passes (`gates.verify_passed: true`) and before invoking `clausecheck-pr`, run `judgment-day` (routed to `Gemini 4 Neon High`) to execute a blind dual-judge adversarial audit on the sprint diff. Do not proceed to `clausecheck-pr` unless `judgment-day` returns `APPROVED` (or the user explicitly overrides an `ESCALATED` verdict).
