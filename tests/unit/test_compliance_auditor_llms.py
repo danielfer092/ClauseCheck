@@ -301,3 +301,61 @@ def test_create_auditor_llm_routes_providers() -> None:
     assert isinstance(gemini, GeminiComplianceAuditorLLM)
     assert isinstance(ollama, OllamaComplianceAuditorLLM)
     assert isinstance(groq, GroqComplianceAuditorLLM)
+    assert gemini.provider_name == "gemini"
+    assert ollama.provider_name == "ollama"
+    assert groq.provider_name == "groq"
+    assert groq.model_name == "gemini-3.5-flash-lite"
+
+
+async def test_llm_adapters_capture_last_token_usage_from_provider_payloads() -> None:
+    """Ollama and Groq adapters record token usage metadata when provided."""
+    chunk = _sample_chunk()
+    guardrailed = build_guardrailed_payload(
+        UntrustedContext(readme_excerpt="Demo"),
+        nonce="0123456789abcdef0123456789abcdef",
+    )
+    valid_json = json.dumps({"findings": [], "analysis_summary": "ok"})
+
+    ollama = OllamaComplianceAuditorLLM(
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(
+                200,
+                json={
+                    "message": {"content": valid_json},
+                    "prompt_eval_count": 120,
+                    "eval_count": 40,
+                },
+            )
+        )
+    )
+    await ollama.audit_compliance(
+        tenant_id="acme_corp",
+        audit_date=date(2026, 8, 2),
+        signals=[_sample_signal()],
+        candidate_regulatory_tags=[],
+        retrieved_chunks=[chunk],
+        guardrailed_payload=guardrailed,
+    )
+    assert ollama.last_token_usage == (120, 40)
+
+    groq = GroqComplianceAuditorLLM(
+        api_key=SecretStr("gsk_" + ("0" * 16)),
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": valid_json}}],
+                    "usage": {"prompt_tokens": 210, "completion_tokens": 55},
+                },
+            )
+        ),
+    )
+    await groq.audit_compliance(
+        tenant_id="acme_corp",
+        audit_date=date(2026, 8, 2),
+        signals=[_sample_signal()],
+        candidate_regulatory_tags=[],
+        retrieved_chunks=[chunk],
+        guardrailed_payload=guardrailed,
+    )
+    assert groq.last_token_usage == (210, 55)

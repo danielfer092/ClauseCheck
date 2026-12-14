@@ -50,6 +50,22 @@ class OllamaComplianceAuditorLLM:
         self._retry_min_seconds = retry_min_seconds
         self._retry_max_seconds = retry_max_seconds
         self._transport = transport
+        self._last_token_usage: tuple[int, int] | None = None
+
+    @property
+    def provider_name(self) -> str:
+        """Return canonical LLM provider identifier."""
+        return "ollama"
+
+    @property
+    def model_name(self) -> str:
+        """Return configured model identifier."""
+        return self._model
+
+    @property
+    def last_token_usage(self) -> tuple[int, int] | None:
+        """Return last recorded (input_tokens, output_tokens) when available."""
+        return self._last_token_usage
 
     @property
     def timeout(self) -> httpx.Timeout:
@@ -101,6 +117,7 @@ class OllamaComplianceAuditorLLM:
         }
 
         try:
+            self._last_token_usage = None
             async with httpx.AsyncClient(
                 base_url=self._base_url,
                 timeout=self._timeout,
@@ -111,6 +128,11 @@ class OllamaComplianceAuditorLLM:
                         response = await client.post("/api/chat", json=request_body)
                         response.raise_for_status()
                         payload = response.json()
+                        if isinstance(payload, dict):
+                            in_tok = payload.get("prompt_eval_count")
+                            out_tok = payload.get("eval_count")
+                            if isinstance(in_tok, int) and isinstance(out_tok, int):
+                                self._last_token_usage = (max(0, in_tok), max(0, out_tok))
                         message = payload.get("message") if isinstance(payload, dict) else None
                         content = message.get("content") if isinstance(message, dict) else None
                         if not isinstance(content, str) or not content.strip():

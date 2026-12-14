@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from datetime import date
 from typing import Any, TypedDict, cast
@@ -19,11 +20,12 @@ from domain.entities.audit import (
     validate_tenant_id,
 )
 from domain.entities.audit_finding import RiskLevel
-from domain.entities.normative_chunk import NormativeChunk
-from domain.entities.prefilter import PrefilterAssessment
+from domain.entities.normative_chunk import NormativeChunk, SourceType
+from domain.entities.prefilter import PrefilterAssessment, SignalCategory
 from domain.ports.compliance_auditor_llm import ComplianceAuditorLLM
 from domain.ports.embedding_provider import EmbeddingProvider
 from domain.ports.normative_repository import NormativeRepository
+from domain.ports.telemetry import SecurityAuditEvent, TelemetryPort, TelemetrySurface
 from domain.services.audit_rules import (
     build_retrieval_queries,
     compute_overall_risk_level,
@@ -33,6 +35,7 @@ from domain.services.audit_rules import (
 from domain.services.prompt_guardrail import build_guardrailed_payload
 from domain.services.reference_canonicalizer import canonicalize_article_ref
 from infrastructure.observability.metrics import SecurityMetricsRegistry
+from infrastructure.observability.noop import NoOpTelemetryAdapter
 
 
 class AuditGraphState(TypedDict, total=False):
@@ -40,6 +43,7 @@ class AuditGraphState(TypedDict, total=False):
 
     tenant_id: str
     audit_date: date
+    surface: TelemetrySurface
     assessment: PrefilterAssessment
     code_excerpts: list[tuple[str, str]]
     force_llm_audit: bool
@@ -76,6 +80,7 @@ class LangGraphAuditEngine:
         max_untrusted_chars: int = 12_000,
         max_code_chars: int = 12_000,
         metrics: SecurityMetricsRegistry | None = None,
+        telemetry: TelemetryPort | None = None,
     ) -> None:
         self._embedding_provider = embedding_provider
         self._normative_repository = normative_repository
@@ -88,6 +93,7 @@ class LangGraphAuditEngine:
         self._max_untrusted_chars = max_untrusted_chars
         self._max_code_chars = max_code_chars
         self._metrics = metrics
+        self._telemetry: TelemetryPort = telemetry or NoOpTelemetryAdapter(metrics=metrics)
         self._compiled_graph = self._build_graph()
 
     def _build_graph(self) -> Any:
@@ -143,14 +149,14 @@ class LangGraphAuditEngine:
         assessment: PrefilterAssessment,
         code_excerpts: Sequence[tuple[str, str]] = (),
         force_llm_audit: bool = False,
+        surface: TelemetrySurface = "api",
     ) -> AuditReport:
         """Execute full compliance audit workflow and return a verified AuditReport."""
         clean_tenant = validate_tenant_id(tenant_id)
-        if self._metrics is not None:
-            self._metrics.increment("audit_requests_total")
         initial_state: AuditGraphState = {
             "tenant_id": clean_tenant,
             "audit_date": audit_date,
+            "surface": surface,
             "assessment": assessment,
             "code_excerpts": list(code_excerpts),
             "force_llm_audit": force_llm_audit,
@@ -164,13 +170,55 @@ class LangGraphAuditEngine:
             "needs_human_review": assessment.needs_human_review,
             "short_circuited": False,
         }
-        final_state = cast(AuditGraphState, await self._compiled_graph.ainvoke(initial_state))
-        return final_state["report"]
+        started = time.perf_counter()
+        callbacks = list(self._telemetry.get_llm_callbacks())
+        invoke_config: dict[str, Any] = {"callbacks": callbacks} if callbacks else {}
+        with self._telemetry.start_span(
+            "clausecheck.audit.request",
+            attributes={
+                "surface": surface,
+                "as_of_date": audit_date.isoformat(),
+                "force_llm_audit": force_llm_audit,
+            },
+        ) as root_span:
+            final_state = cast(
+                AuditGraphState,
+                await self._compiled_graph.ainvoke(
+                    initial_state,
+                    config=invoke_config if invoke_config else None,
+                ),
+            )
+            report = final_state["report"]
+            root_span.set_attribute("short_circuited", report.short_circuited)
+            root_span.set_attribute("grounding_status", report.grounding_status.value)
+        elapsed = max(0.0, time.perf_counter() - started)
+        self._telemetry.record_audit_request(
+            surface=surface,
+            duration_seconds=elapsed,
+            short_circuited=report.short_circuited,
+            grounding_status=report.grounding_status.value,
+        )
+        return report
 
     async def _prefilter_gate(self, state: AuditGraphState) -> dict[str, object]:
+        started = time.perf_counter()
         assessment = state["assessment"]
         force = state.get("force_llm_audit", False)
         should_short_circuit = not assessment.requires_llm_audit and not force
+        duration_s = max(0.0, time.perf_counter() - started)
+        with self._telemetry.start_span(
+            "clausecheck.prefilter.scan",
+            attributes={
+                "file_count": assessment.scanned_python_files,
+                "signal_count": len(assessment.signals),
+                "shadow_ai_detected": any(
+                    sig.category == SignalCategory.SHADOW_AI for sig in assessment.signals
+                ),
+                "warning_count": len(assessment.warnings),
+                "duration_ms": round(duration_s * 1000.0, 3),
+            },
+        ):
+            self._telemetry.record_stage_duration(stage="prefilter", duration_seconds=duration_s)
         return {
             "short_circuited": should_short_circuit,
             "needs_human_review": assessment.needs_human_review,
@@ -182,8 +230,6 @@ class LangGraphAuditEngine:
 
     async def _finalize_short_circuit(self, state: AuditGraphState) -> dict[str, object]:
         assessment = state["assessment"]
-        if self._metrics is not None:
-            self._metrics.increment("audit_short_circuited_total")
         report = AuditReport(
             tenant_id=state["tenant_id"],
             audit_date=state["audit_date"],
@@ -199,56 +245,71 @@ class LangGraphAuditEngine:
         return {"grounding_status": GroundingStatus.SHORT_CIRCUITED, "report": report}
 
     async def _route_and_retrieve(self, state: AuditGraphState) -> dict[str, object]:
+        started = time.perf_counter()
         tenant_id = state["tenant_id"]
         audit_date = state["audit_date"]
         assessment = state["assessment"]
-        queries = build_retrieval_queries(
-            assessment,
-            max_queries=self._max_queries,
-            force_llm_audit=state.get("force_llm_audit", False),
-        )
-
-        per_query_hits: list[list[NormativeChunk]] = []
-        all_hits: list[NormativeChunk] = []
-        for query_text in queries:
-            query_embedding = await self._embedding_provider.embed_query(query_text)
-            hits = await self._normative_repository.hybrid_search(
-                tenant_id=tenant_id,
-                query_text=query_text,
-                query_embedding=query_embedding,
-                as_of_date=audit_date,
-                limit=self._hybrid_search_limit,
+        with self._telemetry.start_span("clausecheck.rag.retrieve") as span:
+            queries = build_retrieval_queries(
+                assessment,
+                max_queries=self._max_queries,
+                force_llm_audit=state.get("force_llm_audit", False),
             )
-            per_query_hits.append(hits)
-            all_hits.extend(hits)
 
-        # Defense-in-depth scope check over ALL returned hits before RRF truncation.
-        scoped_all = validate_chunk_scope(all_hits, tenant_id=tenant_id, audit_date=audit_date)
-        by_id: dict[UUID, NormativeChunk] = {chunk.id: chunk for chunk in scoped_all}
+            per_query_hits: list[list[NormativeChunk]] = []
+            all_hits: list[NormativeChunk] = []
+            for query_text in queries:
+                query_embedding = await self._embedding_provider.embed_query(query_text)
+                hits = await self._normative_repository.hybrid_search(
+                    tenant_id=tenant_id,
+                    query_text=query_text,
+                    query_embedding=query_embedding,
+                    as_of_date=audit_date,
+                    limit=self._hybrid_search_limit,
+                )
+                per_query_hits.append(hits)
+                all_hits.extend(hits)
 
-        rrf_scores: dict[UUID, float] = {}
-        first_seen: dict[UUID, int] = {}
-        seq_index = 0
-        for hits in per_query_hits:
-            seen_in_query: set[UUID] = set()
-            for rank, chunk in enumerate(hits, start=1):
-                if chunk.id in seen_in_query:
-                    continue
-                seen_in_query.add(chunk.id)
-                rrf_scores[chunk.id] = rrf_scores.get(chunk.id, 0.0) + (1.0 / (60 + rank))
-                if chunk.id not in first_seen:
-                    first_seen[chunk.id] = seq_index
-                    seq_index += 1
+            # Defense-in-depth scope check over ALL returned hits before RRF truncation.
+            scoped_all = validate_chunk_scope(all_hits, tenant_id=tenant_id, audit_date=audit_date)
+            by_id: dict[UUID, NormativeChunk] = {chunk.id: chunk for chunk in scoped_all}
 
-        rrf_ranked = sorted(
-            by_id.values(),
-            key=lambda c: (-rrf_scores.get(c.id, 0.0), first_seen.get(c.id, 0), str(c.id)),
-        )
-        top_rrf = rrf_ranked[: self._max_retrieved_chunks]
-        ordered_top_rrf = validate_chunk_scope(
-            top_rrf,
-            tenant_id=tenant_id,
-            audit_date=audit_date,
+            rrf_scores: dict[UUID, float] = {}
+            first_seen: dict[UUID, int] = {}
+            seq_index = 0
+            for hits in per_query_hits:
+                seen_in_query: set[UUID] = set()
+                for rank, chunk in enumerate(hits, start=1):
+                    if chunk.id in seen_in_query:
+                        continue
+                    seen_in_query.add(chunk.id)
+                    rrf_scores[chunk.id] = rrf_scores.get(chunk.id, 0.0) + (1.0 / (60 + rank))
+                    if chunk.id not in first_seen:
+                        first_seen[chunk.id] = seq_index
+                        seq_index += 1
+
+            rrf_ranked = sorted(
+                by_id.values(),
+                key=lambda c: (-rrf_scores.get(c.id, 0.0), first_seen.get(c.id, 0), str(c.id)),
+            )
+            top_rrf = rrf_ranked[: self._max_retrieved_chunks]
+            ordered_top_rrf = validate_chunk_scope(
+                top_rrf,
+                tenant_id=tenant_id,
+                audit_date=audit_date,
+            )
+            public_count = sum(
+                1 for chunk in ordered_top_rrf if chunk.source_type == SourceType.PUBLIC_LAW
+            )
+            internal_count = len(ordered_top_rrf) - public_count
+            span.set_attribute("query_count", len(queries))
+            span.set_attribute("rrf_candidates", len(by_id))
+            span.set_attribute("selected_chunks", len(ordered_top_rrf))
+            span.set_attribute("public_law_count", public_count)
+            span.set_attribute("internal_policy_count", internal_count)
+        self._telemetry.record_stage_duration(
+            stage="rag_retrieve",
+            duration_seconds=max(0.0, time.perf_counter() - started),
         )
         return {
             "queries": queries,
@@ -256,10 +317,15 @@ class LangGraphAuditEngine:
         }
 
     async def _resolve_cross_references(self, state: AuditGraphState) -> dict[str, object]:
+        started = time.perf_counter()
         tenant_id = state["tenant_id"]
         audit_date = state["audit_date"]
         chunks = list(state.get("retrieved_chunks", []))
         if not chunks or self._max_cross_ref_hops < 1:
+            self._telemetry.record_stage_duration(
+                stage="xref_resolve",
+                duration_seconds=max(0.0, time.perf_counter() - started),
+            )
             return {
                 "retrieved_chunks": chunks,
                 "xref_chunk_ids": [],
@@ -361,6 +427,10 @@ class LangGraphAuditEngine:
             frontier = next_frontier
 
         ordered = validate_chunk_scope(chunks, tenant_id=tenant_id, audit_date=audit_date)
+        self._telemetry.record_stage_duration(
+            stage="xref_resolve",
+            duration_seconds=max(0.0, time.perf_counter() - started),
+        )
         return {
             "retrieved_chunks": ordered[: self._max_retrieved_chunks],
             "xref_chunk_ids": xref_ids,
@@ -410,39 +480,92 @@ class LangGraphAuditEngine:
             max_untrusted_chars=self._max_untrusted_chars,
             max_code_chars=self._max_code_chars,
         )
-        if self._metrics is not None and payload.neutralized_breakout_count > 0:
-            self._metrics.increment(
-                "prompt_breakout_neutralized_total",
+        if payload.neutralized_breakout_count > 0:
+            self._telemetry.record_security_event(
+                event_type="prompt_injection",
                 amount=payload.neutralized_breakout_count,
+            )
+            self._telemetry.emit_security_audit(
+                SecurityAuditEvent(
+                    event_type="security.app.prompt_injection",
+                    severity="MEDIUM",
+                    surface=state.get("surface", "api"),
+                    target_resource="PromptGuardrail",
+                    outcome="BLOCKED",
+                    metadata={
+                        "neutralized_breakout_count": payload.neutralized_breakout_count,
+                    },
+                )
             )
         return {"guardrailed_payload": payload}
 
     async def _audit_with_llm(self, state: AuditGraphState) -> dict[str, object]:
+        started = time.perf_counter()
         assessment = state["assessment"]
-        output = await self._auditor_llm.audit_compliance(
-            tenant_id=state["tenant_id"],
-            audit_date=state["audit_date"],
-            signals=assessment.signals,
-            candidate_regulatory_tags=assessment.candidate_regulatory_tags,
-            retrieved_chunks=state["retrieved_chunks"],
-            guardrailed_payload=state["guardrailed_payload"],
-            correction_feedback=state.get("correction_feedback", []),
+        provider_name = str(getattr(self._auditor_llm, "provider_name", "unknown"))
+        model_name = str(getattr(self._auditor_llm, "model_name", "unknown"))
+        retry_count = state.get("retry_count", 0)
+        with self._telemetry.start_span(
+            "clausecheck.llm.audit",
+            attributes={
+                "provider": provider_name,
+                "model": model_name,
+                "retry_count": retry_count,
+            },
+        ) as span:
+            output = await self._auditor_llm.audit_compliance(
+                tenant_id=state["tenant_id"],
+                audit_date=state["audit_date"],
+                signals=assessment.signals,
+                candidate_regulatory_tags=assessment.candidate_regulatory_tags,
+                retrieved_chunks=state["retrieved_chunks"],
+                guardrailed_payload=state["guardrailed_payload"],
+                correction_feedback=state.get("correction_feedback", []),
+            )
+            usage = getattr(self._auditor_llm, "last_token_usage", None)
+            if (
+                isinstance(usage, tuple)
+                and len(usage) == 2
+                and isinstance(usage[0], int)
+                and isinstance(usage[1], int)
+            ):
+                span.set_attribute("prompt_tokens", usage[0])
+                span.set_attribute("completion_tokens", usage[1])
+                self._telemetry.record_llm_usage(
+                    provider=provider_name,
+                    model=model_name,
+                    input_tokens=usage[0],
+                    output_tokens=usage[1],
+                )
+        self._telemetry.record_stage_duration(
+            stage="llm_audit",
+            duration_seconds=max(0.0, time.perf_counter() - started),
         )
         return {"candidate_output": output}
 
     async def _verify_citations(self, state: AuditGraphState) -> dict[str, object]:
+        started = time.perf_counter()
         candidate_output = state.get("candidate_output") or AuditLLMOutput()
-        outcome = verify_candidate_findings(
-            candidate_output.findings,
-            state["retrieved_chunks"],
-            tenant_id=state["tenant_id"],
-            audit_date=state["audit_date"],
-            immutable_human_review=state["assessment"].needs_human_review,
+        with self._telemetry.start_span("clausecheck.grounding.verify") as span:
+            outcome = verify_candidate_findings(
+                candidate_output.findings,
+                state["retrieved_chunks"],
+                tenant_id=state["tenant_id"],
+                audit_date=state["audit_date"],
+                immutable_human_review=state["assessment"].needs_human_review,
+            )
+            current_retries = state.get("retry_count", 0)
+            will_retry = outcome.rejected_count > 0 and current_retries < self._max_citation_retries
+            if self._metrics is not None and will_retry:
+                self._metrics.increment("citation_retries_total")
+            span.set_attribute("candidate_count", len(candidate_output.findings))
+            span.set_attribute("verified_count", len(outcome.verified_findings))
+            span.set_attribute("quarantined_count", outcome.rejected_count)
+            span.set_attribute("needs_human_review", state["assessment"].needs_human_review)
+        self._telemetry.record_stage_duration(
+            stage="citation_verify",
+            duration_seconds=max(0.0, time.perf_counter() - started),
         )
-        current_retries = state.get("retry_count", 0)
-        will_retry = outcome.rejected_count > 0 and current_retries < self._max_citation_retries
-        if self._metrics is not None and will_retry:
-            self._metrics.increment("citation_retries_total")
         return {
             "verification_outcome": outcome,
             "correction_feedback": list(outcome.rejected_reasons) if will_retry else [],
@@ -478,8 +601,20 @@ class LangGraphAuditEngine:
         warnings = list(outcome.rejected_reasons)
 
         if outcome.rejected_count > 0:
-            if self._metrics is not None:
-                self._metrics.increment("citation_rejected_total", amount=outcome.rejected_count)
+            self._telemetry.record_security_event(
+                event_type="citation_quarantined",
+                amount=outcome.rejected_count,
+            )
+            self._telemetry.emit_security_audit(
+                SecurityAuditEvent(
+                    event_type="security.app.citation_quarantined",
+                    severity="HIGH",
+                    surface=state.get("surface", "api"),
+                    target_resource="CitationVerifier",
+                    outcome="BLOCKED",
+                    metadata={"rejected_count": outcome.rejected_count},
+                )
+            )
             needs_review = True
             grounding_status = (
                 GroundingStatus.PARTIAL if outcome.verified_findings else GroundingStatus.FAILED

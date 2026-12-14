@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import math
@@ -74,6 +75,30 @@ class ApiKeyAuthenticator:
     def is_configured(self) -> bool:
         """Return True if at least one tenant API key is configured."""
         return bool(self._key_map)
+
+    @property
+    def key_count(self) -> int:
+        """Return number of configured API keys without exposing key material."""
+        return len(self._key_map)
+
+    @property
+    def keystore_digest(self) -> str:
+        """Return deterministic SHA-256 digest of configured key->tenant bindings."""
+        if not self._key_map:
+            return "empty"
+        payload = json.dumps(
+            sorted(
+                (
+                    hmac.new(
+                        b"clausecheck-keystore", k.encode("utf-8"), hashlib.sha256
+                    ).hexdigest(),
+                    v,
+                )
+                for k, v in self._key_map.items()
+            ),
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
     @property
     def allows_unauthenticated_dev(self) -> bool:

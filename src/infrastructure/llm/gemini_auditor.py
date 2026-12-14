@@ -41,6 +41,8 @@ class GeminiComplianceAuditorLLM:
         retry_max_seconds: float = 8.0,
         structured_runnable: _StructuredAuditRunnable | None = None,
     ) -> None:
+        self._model = model
+        self._last_token_usage: tuple[int, int] | None = None
         self._max_retries = max(0, max_retries)
         self._retry_min_seconds = retry_min_seconds
         self._retry_max_seconds = retry_max_seconds
@@ -64,6 +66,21 @@ class GeminiComplianceAuditorLLM:
             _StructuredAuditRunnable,
             chat_model.with_structured_output(AuditLLMOutput),
         )
+
+    @property
+    def provider_name(self) -> str:
+        """Return canonical LLM provider identifier."""
+        return "gemini"
+
+    @property
+    def model_name(self) -> str:
+        """Return configured model identifier."""
+        return self._model
+
+    @property
+    def last_token_usage(self) -> tuple[int, int] | None:
+        """Return last recorded (input_tokens, output_tokens) when available."""
+        return self._last_token_usage
 
     def _retrying(self) -> AsyncRetrying:
         return AsyncRetrying(
@@ -101,9 +118,16 @@ class GeminiComplianceAuditorLLM:
         messages: list[tuple[str, str]] = [("system", system_prompt), ("human", user_prompt)]
 
         try:
+            self._last_token_usage = None
             async for attempt in self._retrying():
                 with attempt:
                     raw_output = await self._runnable.ainvoke(messages)
+                    usage_meta = getattr(raw_output, "usage_metadata", None)
+                    if isinstance(usage_meta, dict):
+                        in_tok = usage_meta.get("input_tokens")
+                        out_tok = usage_meta.get("output_tokens")
+                        if isinstance(in_tok, int) and isinstance(out_tok, int):
+                            self._last_token_usage = (max(0, in_tok), max(0, out_tok))
                     if isinstance(raw_output, AuditLLMOutput):
                         return raw_output
                     return AuditLLMOutput.model_validate(raw_output)

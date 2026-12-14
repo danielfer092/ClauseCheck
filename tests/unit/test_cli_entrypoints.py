@@ -194,3 +194,125 @@ async def test_audit_cli_outputs_audit_report_json_and_handles_errors(
     )
     assert bad_tenant_code == 1
     assert capsys.readouterr().err.strip()
+
+
+async def test_cli_entrypoints_emit_security_audit_to_stderr_without_corrupting_stdout(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """CLI ingest/audit emit admin.corpus.ingested and ast_dos to stderr while stdout stays JSON."""
+    import io
+
+    from infrastructure.config import ObservabilitySettings
+    from infrastructure.observability.composite import build_telemetry_adapter
+
+    policy = tmp_path / "policy.yaml"
+    policy.write_text(
+        """
+norm_name: "ACME Policy"
+source_type: "internal_policy"
+hierarchy_level: 4
+default_valid_from: "2026-01-01"
+clauses:
+  - article_ref: "Clause 1"
+    section_path: "Section 1"
+    content: "Use approved AI models only."
+""".strip(),
+        encoding="utf-8",
+    )
+
+    err_ingest = io.StringIO()
+    obs = ObservabilitySettings(_env_file=None)  # type: ignore[call-arg]
+    ingest_telemetry = build_telemetry_adapter(
+        obs,
+        environment="development",
+        audit_stream=err_ingest,
+    )
+    ingest_code = await run_ingest_cli(
+        ["--source", str(policy), "--tenant-id", "acme_corp"],
+        embedding_provider=_FakeEmbeddingProvider(),
+        repository=_RecordingRepository(),
+        telemetry=ingest_telemetry,
+    )
+    assert ingest_code == 0
+    ingest_out = json.loads(capsys.readouterr().out)
+    assert ingest_out["chunks_persisted"] == 1
+    assert "admin.corpus.ingested" in err_ingest.getvalue()
+
+    bad_ast_repo = tmp_path / "ast-bomb"
+    bad_ast_repo.mkdir()
+    (bad_ast_repo / "broken.py").write_text("def broken(:\n", encoding="utf-8")
+
+    class _UnusedLLM:
+        async def audit_compliance(
+            self,
+            *,
+            tenant_id: str,
+            audit_date: date,
+            signals: Sequence[PrefilterSignal],
+            candidate_regulatory_tags: Sequence[str],
+            retrieved_chunks: Sequence[NormativeChunk],
+            guardrailed_payload: object,
+            correction_feedback: Sequence[str] = (),
+        ) -> AuditLLMOutput:
+            raise AssertionError("LLM should not run on clean repo.")
+
+    err_audit = io.StringIO()
+    audit_telemetry = build_telemetry_adapter(
+        obs,
+        environment="development",
+        audit_stream=err_audit,
+    )
+    audit_code = await run_audit_cli(
+        ["--tenant-id", "acme_corp", "--repo", str(bad_ast_repo)],
+        embedding_provider=_FakeEmbeddingProvider(),
+        repository=_RecordingRepository(),
+        auditor_llm=_UnusedLLM(),  # type: ignore[arg-type]
+        telemetry=audit_telemetry,
+    )
+    assert audit_code == 0
+    parsed_report = AuditReport.model_validate_json(capsys.readouterr().out)
+    assert parsed_report.tenant_id == "acme_corp"
+    assert "security.app.ast_dos" in err_audit.getvalue()
+
+
+async def test_cli_entrypoints_handle_observability_config_error_without_traceback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """ObservabilityConfigError during CLI startup returns exit 1 with clean stderr message."""
+    from domain.exceptions import ObservabilityConfigError
+
+    def _fail_build(*_args: object, **_kwargs: object) -> object:
+        raise ObservabilityConfigError("bad observability config")
+
+    monkeypatch.setattr(
+        "infrastructure.entrypoints.cli.ingest.build_telemetry_adapter",
+        _fail_build,
+    )
+    ingest_code = await run_ingest_cli(
+        ["--source", str(tmp_path / "missing.yaml")],
+        embedding_provider=_FakeEmbeddingProvider(),
+        repository=_RecordingRepository(),
+        telemetry=None,
+    )
+    assert ingest_code == 1
+    ingest_err = capsys.readouterr().err
+    assert "Ingestion error:" in ingest_err
+    assert "bad observability config" in ingest_err
+
+    monkeypatch.setattr(
+        "infrastructure.entrypoints.cli.audit.build_telemetry_adapter",
+        _fail_build,
+    )
+    audit_code = await run_audit_cli(
+        ["--tenant-id", "acme_corp", "--repo", str(tmp_path)],
+        embedding_provider=_FakeEmbeddingProvider(),
+        repository=_RecordingRepository(),
+        telemetry=None,
+    )
+    assert audit_code == 1
+    audit_err = capsys.readouterr().err
+    assert "Audit error:" in audit_err
+    assert "bad observability config" in audit_err

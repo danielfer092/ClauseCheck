@@ -8,21 +8,29 @@ import sys
 from collections.abc import Sequence
 from datetime import date
 
+from pydantic import ValidationError
+
 from application.dtos.audit import RunComplianceAuditRequest
 from application.use_cases.run_compliance_audit import RunComplianceAuditUseCase
+from domain.entities.prefilter import ScanWarningCode
 from domain.exceptions import DomainError
 from domain.ports.compliance_auditor_llm import ComplianceAuditorLLM
 from domain.ports.embedding_provider import EmbeddingProvider
 from domain.ports.normative_repository import NormativeRepository
 from domain.ports.repository_scanner import RepositoryScanner
+from domain.ports.telemetry import SecurityAuditEvent, TelemetryPort
 from infrastructure.audit.graph import LangGraphAuditEngine
 from infrastructure.config import (
     AuditEngineSettings,
     EmbeddingSettings,
     LLMSettings,
+    ObservabilitySettings,
     PersistenceSettings,
+    SecuritySettings,
 )
 from infrastructure.llm.factory import create_auditor_llm, create_embedding_provider
+from infrastructure.observability.composite import build_telemetry_adapter
+from infrastructure.observability.scrubber import pseudonymize_identifier, scrub_text
 from infrastructure.persistence.postgres.database import DatabaseManager
 from infrastructure.persistence.postgres.normative_repository import PostgresNormativeRepository
 from infrastructure.scanners.python_repository_scanner import LocalRepositoryScanner
@@ -71,12 +79,26 @@ async def run_audit_cli(
     embedding_provider: EmbeddingProvider | None = None,
     repository: NormativeRepository | None = None,
     auditor_llm: ComplianceAuditorLLM | None = None,
+    telemetry: TelemetryPort | None = None,
+    observability_settings: ObservabilitySettings | None = None,
 ) -> int:
     """Execute local compliance audit CLI and emit AuditReport JSON to stdout."""
     args = _build_parser().parse_args(list(argv) if argv is not None else None)
     db_manager: DatabaseManager | None = None
+    active_telemetry: TelemetryPort | None = telemetry
 
     try:
+        active_obs = observability_settings or ObservabilitySettings()
+        if active_telemetry is None:
+            active_telemetry = build_telemetry_adapter(
+                active_obs,
+                environment=SecuritySettings().environment,
+            )
+        telemetry_port = active_telemetry
+        hmac_key = (
+            active_obs.observability_hmac_key if active_obs.observability_hash_tenant_id else None
+        )
+
         parsed_date: date | None = None
         if args.audit_date is not None:
             try:
@@ -112,6 +134,7 @@ async def run_audit_cli(
             max_citation_retries=engine_settings.audit_max_citation_retries,
             max_untrusted_chars=engine_settings.audit_max_untrusted_chars,
             max_code_chars=engine_settings.audit_max_code_chars,
+            telemetry=active_telemetry,
         )
         use_case = RunComplianceAuditUseCase(
             audit_engine=audit_engine,
@@ -124,14 +147,42 @@ async def run_audit_cli(
                 tenant_approved_providers=args.approved_providers,
                 repository_path=args.repo,
                 force_llm_audit=args.force_llm,
+                surface="cli",
             )
         )
+        if report.prefilter_assessment is not None:
+            ast_warnings = [
+                w
+                for w in report.prefilter_assessment.warnings
+                if w.code == ScanWarningCode.SYNTAX_ERROR
+            ]
+            if ast_warnings:
+                tenant_hash = pseudonymize_identifier(
+                    args.tenant_id, hmac_key=hmac_key, fallback="global"
+                )
+                telemetry_port.record_security_event(event_type="ast_dos", amount=len(ast_warnings))
+                telemetry_port.emit_security_audit(
+                    SecurityAuditEvent(
+                        event_type="security.app.ast_dos",
+                        severity="MEDIUM",
+                        surface="cli",
+                        tenant_hash=tenant_hash,
+                        target_resource="LocalRepositoryScanner",
+                        outcome="BLOCKED",
+                        metadata={"warning_count": len(ast_warnings)},
+                    )
+                )
         print(report.model_dump_json(indent=2))
         return 0
-    except DomainError as exc:
-        print(f"Audit error: {exc}", file=sys.stderr)
+    except (DomainError, ValidationError) as exc:
+        if active_telemetry is not None:
+            active_telemetry.capture_exception(exc)
+        print(f"Audit error: {scrub_text(str(exc))}", file=sys.stderr)
         return 1
     finally:
+        if active_telemetry is not None:
+            active_telemetry.flush()
+            active_telemetry.shutdown()
         if db_manager is not None:
             await db_manager.dispose()
 
