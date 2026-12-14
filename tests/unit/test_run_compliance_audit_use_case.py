@@ -23,6 +23,7 @@ from domain.entities.prefilter import (
     RepositoryScanSnapshot,
 )
 from domain.exceptions import AuditEngineError, TenantIsolationViolationError
+from domain.ports.telemetry import TelemetrySurface
 
 
 class _FakeLocalScanner:
@@ -57,6 +58,7 @@ class _SpyAuditEngine:
         assessment: PrefilterAssessment,
         code_excerpts: Sequence[tuple[str, str]] = (),
         force_llm_audit: bool = False,
+        surface: TelemetrySurface = "api",
     ) -> AuditReport:
         self.invocations.append(
             {
@@ -65,6 +67,7 @@ class _SpyAuditEngine:
                 "assessment": assessment,
                 "code_excerpts": list(code_excerpts),
                 "force_llm_audit": force_llm_audit,
+                "surface": surface,
             }
         )
         return AuditReport(
@@ -132,6 +135,20 @@ async def test_use_case_defaults_audit_date_and_runs_direct_assessment() -> None
     assert report.audit_date == datetime.now(UTC).date()
     assert report.short_circuited is True
     assert len(engine.invocations) == 1
+    assert engine.invocations[0]["surface"] == "api"
+
+
+async def test_use_case_forwards_explicit_surface_to_audit_engine() -> None:
+    """RunComplianceAuditRequest validates surface and RunComplianceAuditUseCase forwards it."""
+    engine = _SpyAuditEngine()
+    use_case = RunComplianceAuditUseCase(audit_engine=engine)
+    req = RunComplianceAuditRequest(
+        tenant_id="acme_corp",
+        prefilter_assessment=_assessment(requires_llm_audit=False),
+        surface="cli",
+    )
+    await use_case.execute(req)
+    assert engine.invocations[0]["surface"] == "cli"
 
 
 async def test_use_case_scans_inline_payload_and_passes_python_code_excerpts() -> None:

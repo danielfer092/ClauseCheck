@@ -58,7 +58,9 @@ class _AuditEngineStub:
         assessment: PrefilterAssessment,
         code_excerpts: Sequence[tuple[str, str]] = (),
         force_llm_audit: bool = False,
+        surface: str = "api",
     ) -> AuditReport:
+        _ = surface
         return AuditReport(
             tenant_id=tenant_id,
             audit_date=audit_date,
@@ -103,6 +105,7 @@ def test_sprint3_ports_declare_expected_async_signatures() -> None:
             "assessment",
             "code_excerpts",
             "force_llm_audit",
+            "surface",
         ],
     }
 

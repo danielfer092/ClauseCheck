@@ -25,6 +25,11 @@ FORBIDDEN_DOMAIN_IMPORTS: frozenset[str] = frozenset(
         "httpx",
         "tenacity",
         "dotenv",
+        "opentelemetry",
+        "sentry_sdk",
+        "langfuse",
+        "langsmith",
+        "prometheus_client",
     }
 )
 
@@ -109,3 +114,14 @@ def test_application_layer_depends_only_on_stdlib_pydantic_and_domain() -> None:
             violations[str(file_path.relative_to(PROJECT_ROOT))] = disallowed
 
     assert not violations, f"Disallowed imports detected in application layer: {violations}"
+
+
+def test_noop_telemetry_adapter_does_not_reside_in_domain_layer() -> None:
+    """Ensure NoOpTelemetryAdapter is never defined inside src/domain/ (ADR-0006)."""
+    python_files = sorted(DOMAIN_DIR.rglob("*.py"))
+    offenders = [
+        str(file_path.relative_to(PROJECT_ROOT))
+        for file_path in python_files
+        if "NoOpTelemetryAdapter" in file_path.read_text(encoding="utf-8")
+    ]
+    assert not offenders, f"NoOpTelemetryAdapter must live in infrastructure, found in: {offenders}"

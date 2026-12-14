@@ -57,3 +57,7 @@ class AuditEngineError(DomainError):
 
 class PromptGuardrailError(DomainError):
     """Raised when prompt-injection encapsulation or nonce invariants are violated."""
+
+
+class ObservabilityConfigError(DomainError):
+    """Raised when observability settings violate TLS, SSRF, HMAC, or auth invariants."""

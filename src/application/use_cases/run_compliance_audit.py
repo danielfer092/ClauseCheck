@@ -40,6 +40,7 @@ class RunComplianceAuditUseCase:
             assessment=assessment,
             code_excerpts=code_excerpts,
             force_llm_audit=request.force_llm_audit,
+            surface=request.surface,
         )
 
     async def _resolve_inputs(

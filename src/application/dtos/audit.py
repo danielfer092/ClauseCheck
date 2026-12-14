@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from domain.entities.audit import InlineRepositoryPayload, validate_tenant_id
 from domain.entities.prefilter import PrefilterAssessment
 from domain.exceptions import AuditEngineError
+from domain.ports.telemetry import TelemetrySurface
 
 
 class RunComplianceAuditRequest(BaseModel):
@@ -23,6 +24,7 @@ class RunComplianceAuditRequest(BaseModel):
     inline_payload: InlineRepositoryPayload | None = None
     repository_path: str | None = None
     force_llm_audit: bool = False
+    surface: TelemetrySurface = "api"
 
     @field_validator("tenant_id", mode="before")
     @classmethod
