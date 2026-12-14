@@ -26,7 +26,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN groupadd --system --gid 10001 clausecheck \
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 clausecheck \
     && useradd --system --uid 10001 --gid clausecheck --no-create-home clausecheck
 
 COPY --from=builder --chown=clausecheck:clausecheck /app/.venv /app/.venv

@@ -19,6 +19,9 @@ def test_dockerfile_is_multi_stage_non_root_and_production_default() -> None:
     assert "AS builder" in content
     assert content.count("FROM ") >= 2
     assert "ENVIRONMENT=production" in content
+    runtime_stage = content.split("AS runtime", maxsplit=1)[1]
+    assert "apt-get upgrade -y" in runtime_stage
+    assert "rm -rf /var/lib/apt/lists/*" in runtime_stage
     assert "USER " in content
     user_lines = [line.strip() for line in content.splitlines() if line.strip().startswith("USER ")]
     assert user_lines
