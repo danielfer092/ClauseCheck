@@ -2,23 +2,44 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from pathlib import PurePosixPath
+from typing import Final, Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from domain.entities.normative_chunk import EMBEDDING_DIMENSION
-from domain.exceptions import EmbeddingDimensionError, LLMProviderError
+from domain.exceptions import (
+    DomainError,
+    EmbeddingDimensionError,
+    LLMProviderError,
+    ObservabilityConfigError,
+)
+
+_LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
-def validate_http_base_url(value: str, *, setting_name: str = "ollama_base_url") -> str:
+def validate_http_base_url(
+    value: str,
+    *,
+    setting_name: str = "ollama_base_url",
+    error_cls: type[DomainError] = LLMProviderError,
+    require_tls_for_non_loopback: bool = False,
+) -> str:
     """Validate that a service base URL uses http or https with a non-empty hostname."""
     cleaned = value.strip().rstrip("/")
     parsed = urlsplit(cleaned)
-    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
-        raise LLMProviderError(
-            f"{setting_name} must use an http or https URL with a valid hostname."
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or not parsed.hostname:
+        raise error_cls(f"{setting_name} must use an http or https URL with a valid hostname.")
+    if (
+        require_tls_for_non_loopback
+        and scheme == "http"
+        and parsed.hostname.lower() not in _LOOPBACK_HOSTS
+    ):
+        raise error_cls(
+            f"{setting_name} must use https:// for non-loopback endpoints in production."
         )
     return cleaned
 
@@ -162,3 +183,164 @@ class SecuritySettings(BaseSettings):
     allow_dev_unauthenticated: bool = False
     rate_limit_requests: int = Field(default=30, ge=1)
     rate_limit_window_seconds: int = Field(default=60, ge=1)
+
+
+def _clean_optional_str(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned if cleaned else None
+
+
+def _has_secret(secret: SecretStr | None) -> bool:
+    return secret is not None and bool(secret.get_secret_value().strip())
+
+
+class ObservabilitySettings(BaseSettings):
+    """Typed ADR-0006 observability, scrubbing, and security audit settings."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        populate_by_name=True,
+    )
+
+    observability_hash_tenant_id: bool = False
+    observability_hmac_key: SecretStr | None = None
+    otel_exporter_otlp_endpoint: str | None = None
+    otel_service_name: str = "clausecheck"
+    otel_export_timeout_seconds: float = Field(default=2.0, gt=0.0, le=10.0)
+    observability_metrics_enabled: bool = False
+    observability_metrics_token: SecretStr | None = None
+    sentry_dsn: SecretStr | None = None
+    sentry_traces_sample_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    observability_llm_backend: Literal["none", "langfuse", "langsmith"] = "none"
+    langfuse_host: str | None = None
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langsmith_api_key: SecretStr | None = None
+    langsmith_project: str = "clausecheck"
+    security_audit_stream: Literal["stderr", "stdout"] = "stderr"
+    security_audit_log_file: str | None = None
+
+    @field_validator("otel_exporter_otlp_endpoint", "langfuse_host", mode="before")
+    @classmethod
+    def _validate_optional_http_url(cls, value: object, info: object) -> str | None:
+        if value is None:
+            return None
+        cleaned = _clean_optional_str(str(value))
+        if cleaned is None:
+            return None
+        field_name = getattr(info, "field_name", "observability_url")
+        return validate_http_base_url(
+            cleaned,
+            setting_name=str(field_name),
+            error_cls=ObservabilityConfigError,
+        )
+
+    @field_validator("sentry_dsn")
+    @classmethod
+    def _validate_sentry_dsn(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        cleaned = value.get_secret_value().strip()
+        if not cleaned:
+            return None
+        validate_http_base_url(
+            cleaned,
+            setting_name="sentry_dsn",
+            error_cls=ObservabilityConfigError,
+        )
+        return SecretStr(cleaned)
+
+    @field_validator("langfuse_public_key", mode="before")
+    @classmethod
+    def _normalize_optional_public_key(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        return _clean_optional_str(str(value))
+
+    @field_validator("security_audit_log_file", mode="before")
+    @classmethod
+    def _validate_audit_log_path(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        raw = str(value).strip()
+        if not raw:
+            return None
+        normalized = raw.replace("\\", "/")
+        if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
+            raise ObservabilityConfigError(
+                "security_audit_log_file must be a relative path under logs/."
+            )
+        posix = PurePosixPath(normalized)
+        if (
+            ".." in posix.parts
+            or not posix.parts
+            or posix.parts[0] != "logs"
+            or len(posix.parts) < 2
+        ):
+            raise ObservabilityConfigError(
+                "security_audit_log_file must stay strictly inside the logs/ directory."
+            )
+        return posix.as_posix()
+
+    def validate_for_environment(self, environment: Literal["production", "development"]) -> None:
+        """Enforce fail-closed TLS, HMAC, metrics auth, and LLM backend invariants."""
+        is_prod = environment == "production"
+
+        if self.observability_hash_tenant_id and not _has_secret(self.observability_hmac_key):
+            raise ObservabilityConfigError(
+                "OBSERVABILITY_HMAC_KEY is required when OBSERVABILITY_HASH_TENANT_ID=true."
+            )
+
+        if self.otel_exporter_otlp_endpoint is not None:
+            validate_http_base_url(
+                self.otel_exporter_otlp_endpoint,
+                setting_name="otel_exporter_otlp_endpoint",
+                error_cls=ObservabilityConfigError,
+                require_tls_for_non_loopback=is_prod,
+            )
+
+        if self.langfuse_host is not None:
+            validate_http_base_url(
+                self.langfuse_host,
+                setting_name="langfuse_host",
+                error_cls=ObservabilityConfigError,
+                require_tls_for_non_loopback=is_prod,
+            )
+
+        if _has_secret(self.sentry_dsn) and self.sentry_dsn is not None:
+            validate_http_base_url(
+                self.sentry_dsn.get_secret_value(),
+                setting_name="sentry_dsn",
+                error_cls=ObservabilityConfigError,
+                require_tls_for_non_loopback=is_prod,
+            )
+
+        if (
+            self.observability_metrics_enabled
+            and is_prod
+            and not _has_secret(self.observability_metrics_token)
+        ):
+            raise ObservabilityConfigError(
+                "OBSERVABILITY_METRICS_TOKEN is required when /metrics is enabled in production."
+            )
+
+        if self.observability_llm_backend == "langfuse":
+            if (
+                not self.langfuse_host
+                or not self.langfuse_public_key
+                or not _has_secret(self.langfuse_secret_key)
+            ):
+                raise ObservabilityConfigError(
+                    "LANGFUSE_HOST, LANGFUSE_PUBLIC_KEY, and LANGFUSE_SECRET_KEY are required "
+                    "when OBSERVABILITY_LLM_BACKEND='langfuse'."
+                )
+        elif self.observability_llm_backend == "langsmith" and not _has_secret(
+            self.langsmith_api_key
+        ):
+            raise ObservabilityConfigError(
+                "LANGSMITH_API_KEY is required when OBSERVABILITY_LLM_BACKEND='langsmith'."
+            )

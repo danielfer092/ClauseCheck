@@ -8,6 +8,7 @@ from typing import Protocol, runtime_checkable
 
 from domain.entities.audit import AuditReport
 from domain.entities.prefilter import PrefilterAssessment
+from domain.ports.telemetry import TelemetrySurface
 
 
 @runtime_checkable
@@ -22,6 +23,7 @@ class AuditEngine(Protocol):
         assessment: PrefilterAssessment,
         code_excerpts: Sequence[tuple[str, str]] = (),
         force_llm_audit: bool = False,
+        surface: TelemetrySurface = "api",
     ) -> AuditReport:
         """Execute full compliance audit workflow and return a verified AuditReport."""
         ...

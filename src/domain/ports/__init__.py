@@ -6,13 +6,37 @@ from domain.ports.embedding_provider import EmbeddingProvider
 from domain.ports.legal_document_parser import LegalDocumentParser
 from domain.ports.normative_repository import NormativeRepository
 from domain.ports.repository_scanner import InlineArtifactScanner, RepositoryScanner
+from domain.ports.telemetry import (
+    AttributePrimitive,
+    AuditEventOutcome,
+    AuditEventSeverity,
+    PipelineStage,
+    ScrubberChannel,
+    SecurityAuditEvent,
+    SecurityEventType,
+    TelemetryPort,
+    TelemetrySpanHandle,
+    TelemetrySurface,
+    TokenType,
+)
 
 __all__ = [
+    "AttributePrimitive",
     "AuditEngine",
+    "AuditEventOutcome",
+    "AuditEventSeverity",
     "ComplianceAuditorLLM",
     "EmbeddingProvider",
     "InlineArtifactScanner",
     "LegalDocumentParser",
     "NormativeRepository",
+    "PipelineStage",
     "RepositoryScanner",
+    "ScrubberChannel",
+    "SecurityAuditEvent",
+    "SecurityEventType",
+    "TelemetryPort",
+    "TelemetrySpanHandle",
+    "TelemetrySurface",
+    "TokenType",
 ]

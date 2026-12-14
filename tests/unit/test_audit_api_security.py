@@ -15,7 +15,8 @@ from domain.entities.audit import AuditReport, GroundingStatus
 from domain.entities.audit_finding import RiskLevel
 from domain.entities.prefilter import PrefilterAssessment
 from domain.exceptions import EmbeddingDimensionError, LLMProviderError
-from infrastructure.config import EmbeddingSettings, SecuritySettings
+from domain.ports.telemetry import TelemetrySurface
+from infrastructure.config import EmbeddingSettings, ObservabilitySettings, SecuritySettings
 from infrastructure.entrypoints.api.app import create_app
 from infrastructure.entrypoints.api.security import ApiKeyAuthenticator, InMemoryRateLimiter
 from infrastructure.scanners.python_repository_scanner import InMemoryArtifactScanner
@@ -30,7 +31,9 @@ class _CleanStubEngine:
         assessment: PrefilterAssessment,
         code_excerpts: Sequence[tuple[str, str]] = (),
         force_llm_audit: bool = False,
+        surface: TelemetrySurface = "api",
     ) -> AuditReport:
+        _ = surface
         return AuditReport(
             tenant_id=tenant_id,
             audit_date=audit_date,
@@ -187,7 +190,9 @@ async def test_control_chars_in_paths_embedding_ssrf_and_dimension_502_mapping()
             assessment: PrefilterAssessment,
             code_excerpts: Sequence[tuple[str, str]] = (),
             force_llm_audit: bool = False,
+            surface: TelemetrySurface = "api",
         ) -> AuditReport:
+            _ = surface
             raise EmbeddingDimensionError("Invalid vector length 384 != 768")
 
     app = create_app(
@@ -247,3 +252,72 @@ async def test_control_chars_in_paths_embedding_ssrf_and_dimension_502_mapping()
         body = dim_err_resp.json()
         assert body["error_code"] == "UPSTREAM_PROVIDER_ERROR"
         assert "384" not in dim_err_resp.text
+
+
+async def test_api_emits_unsampled_startup_and_intrusion_security_audit_events() -> None:
+    """FastAPI emits admin.* at startup and security.* events on 401/403/429 responses."""
+    import io
+
+    from infrastructure.observability.composite import build_telemetry_adapter
+
+    audit_buf = io.StringIO()
+    obs = ObservabilitySettings(
+        _env_file=None,  # type: ignore[call-arg]
+        observability_hash_tenant_id=True,
+        observability_hmac_key=SecretStr("hmac_" + ("0" * 32)),
+    )
+    telemetry = build_telemetry_adapter(
+        obs,
+        environment="development",
+        audit_stream=audit_buf,
+    )
+    app = create_app(
+        audit_engine=_CleanStubEngine(),
+        inline_scanner=InMemoryArtifactScanner(),
+        security_settings=SecuritySettings(
+            _env_file=None,  # type: ignore[call-arg]
+            environment="development",
+            api_keys_json=SecretStr(json.dumps({"key-a": "tenant_a"})),
+        ),
+        rate_limiter=InMemoryRateLimiter(max_requests=1, window_seconds=60),
+        telemetry=telemetry,
+        observability_settings=obs,
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        assert (await client.post("/api/v1/audit", json=_valid_body("tenant_a"))).status_code == 401
+        assert (
+            await client.post(
+                "/api/v1/audit",
+                headers={"X-API-Key": "key-a"},
+                json=_valid_body("tenant_b"),
+            )
+        ).status_code == 403
+        assert (
+            await client.post(
+                "/api/v1/audit",
+                headers={"X-API-Key": "key-a"},
+                json=_valid_body("tenant_a"),
+            )
+        ).status_code == 200
+        assert (
+            await client.post(
+                "/api/v1/audit",
+                headers={"X-API-Key": "key-a"},
+                json=_valid_body("tenant_a"),
+            )
+        ).status_code == 429
+
+    events = [json.loads(line) for line in audit_buf.getvalue().splitlines()]
+    assert all(ev["logger"] == "clausecheck.security.audit" for ev in events)
+    event_types = [ev["event_type"] for ev in events]
+    assert "admin.auth.keys_loaded" in event_types
+    assert "admin.security.config_downgrade" in event_types
+    assert "security.auth.failed" in event_types
+    assert "security.auth.tenant_mismatch" in event_types
+    assert "security.rate_limited" in event_types
+    assert "key-a" not in audit_buf.getvalue()
+    assert "tenant_b" not in audit_buf.getvalue()

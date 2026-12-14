@@ -13,7 +13,8 @@ from domain.entities.audit import AuditReport, GroundingStatus, InlineRepository
 from domain.entities.audit_finding import RiskLevel
 from domain.entities.prefilter import PrefilterAssessment, RepositoryScanSnapshot
 from domain.exceptions import LLMProviderError
-from infrastructure.config import AuditEngineSettings, SecuritySettings
+from domain.ports.telemetry import TelemetrySurface
+from infrastructure.config import AuditEngineSettings, ObservabilitySettings, SecuritySettings
 from infrastructure.entrypoints.api.app import create_app
 from infrastructure.scanners.python_repository_scanner import InMemoryArtifactScanner
 
@@ -30,7 +31,9 @@ class _StubAuditEngine:
         assessment: PrefilterAssessment,
         code_excerpts: Sequence[tuple[str, str]] = (),
         force_llm_audit: bool = False,
+        surface: TelemetrySurface = "api",
     ) -> AuditReport:
+        _ = surface
         if self._error is not None:
             raise self._error
         return AuditReport(
@@ -247,3 +250,46 @@ async def test_post_audit_rejects_path_traversal_bad_tenant_oversized_and_saniti
         assert secret_leak not in err_resp.text
         assert "Traceback" not in err_resp.text
         assert err_resp.json()["error_code"] == "UPSTREAM_PROVIDER_ERROR"
+
+
+async def test_metrics_endpoint_gating_and_lifespan_shutdown() -> None:
+    """/metrics returns 404 when disabled and requires bearer token in production when enabled."""
+    from fastapi.testclient import TestClient
+
+    disabled_app = create_app(
+        audit_engine=_StubAuditEngine(),
+        inline_scanner=InMemoryArtifactScanner(),
+        security_settings=SecuritySettings(_env_file=None, environment="production"),  # type: ignore[call-arg]
+        observability_settings=ObservabilitySettings(_env_file=None),  # type: ignore[call-arg]
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=disabled_app),
+        base_url="http://testserver",
+    ) as client:
+        assert (await client.get("/metrics")).status_code == 404
+
+    metrics_token = "metrics_" + ("0" * 24)
+    obs_enabled = ObservabilitySettings(
+        _env_file=None,  # type: ignore[call-arg]
+        observability_metrics_enabled=True,
+        observability_metrics_token=SecretStr(metrics_token),
+    )
+    enabled_app = create_app(
+        audit_engine=_StubAuditEngine(),
+        inline_scanner=InMemoryArtifactScanner(),
+        security_settings=SecuritySettings(
+            _env_file=None,  # type: ignore[call-arg]
+            environment="production",
+            api_keys_json=SecretStr(json.dumps({"prod-key-acme": "acme_corp"})),
+        ),
+        observability_settings=obs_enabled,
+    )
+    with TestClient(enabled_app) as sync_client:
+        unauth = sync_client.get("/metrics")
+        assert unauth.status_code == 401
+        wrong = sync_client.get("/metrics", headers={"Authorization": "Bearer wrong"})
+        assert wrong.status_code == 401
+        ok = sync_client.get("/metrics", headers={"Authorization": f"Bearer {metrics_token}"})
+        assert ok.status_code == 200
+        assert "clausecheck_" in ok.text
+        assert metrics_token not in ok.text
