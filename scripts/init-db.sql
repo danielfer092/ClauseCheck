@@ -77,3 +77,22 @@ ALTER TABLE normative_chunks
 
 ALTER TABLE normative_chunks
     ADD COLUMN IF NOT EXISTS section_path TEXT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_normative_chunks_public_article_temporal
+    ON normative_chunks (article_ref, valid_from, valid_until)
+    WHERE source_type = 'public_law';
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clausecheck_ingest') THEN
+        CREATE ROLE clausecheck_ingest NOLOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clausecheck_audit_ro') THEN
+        CREATE ROLE clausecheck_audit_ro NOLOGIN;
+    END IF;
+END
+$$;
+
+REVOKE ALL ON TABLE normative_chunks FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON TABLE normative_chunks TO clausecheck_ingest;
+GRANT SELECT ON TABLE normative_chunks TO clausecheck_audit_ro;

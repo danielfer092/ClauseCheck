@@ -1,5 +1,18 @@
 """Domain entities package."""
 
+from domain.entities.audit import (
+    TENANT_ID_PATTERN,
+    AuditLLMOutput,
+    AuditReport,
+    CandidateFinding,
+    CitationVerificationOutcome,
+    GroundingStatus,
+    GuardrailedPromptPayload,
+    InlineFileArtifact,
+    InlineRepositoryPayload,
+    RetrievedChunkProvenance,
+    validate_tenant_id,
+)
 from domain.entities.audit_finding import AuditFinding, RiskLevel
 from domain.entities.legal_document import ParsedClauseDraft, ParsedLegalDocument
 from domain.entities.normative_chunk import (
@@ -30,6 +43,10 @@ from domain.entities.prefilter import (
 __all__ = [
     "AiManifestIntent",
     "AuditFinding",
+    "AuditLLMOutput",
+    "AuditReport",
+    "CandidateFinding",
+    "CitationVerificationOutcome",
     "DependencyEntry",
     "DocstringEntry",
     "DynamicImportCall",
@@ -37,13 +54,18 @@ __all__ = [
     "EnvKeyEntry",
     "ExtractedImport",
     "GLOBAL_TENANT_ID",
+    "GroundingStatus",
+    "GuardrailedPromptPayload",
     "HierarchyLevel",
+    "InlineFileArtifact",
+    "InlineRepositoryPayload",
     "NormativeChunk",
     "ParsedClauseDraft",
     "ParsedLegalDocument",
     "PrefilterAssessment",
     "PrefilterSignal",
     "RepositoryScanSnapshot",
+    "RetrievedChunkProvenance",
     "RiskLevel",
     "ScanWarning",
     "ScanWarningCode",
@@ -51,5 +73,7 @@ __all__ = [
     "SignalCategory",
     "SignalSource",
     "SourceType",
+    "TENANT_ID_PATTERN",
     "UntrustedContext",
+    "validate_tenant_id",
 ]

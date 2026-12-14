@@ -10,7 +10,11 @@ from uuid import UUID
 
 import pytest
 
+from domain.entities.audit import AuditLLMOutput, AuditReport
 from domain.entities.normative_chunk import EMBEDDING_DIMENSION, NormativeChunk
+from domain.entities.prefilter import PrefilterSignal
+from domain.ports.compliance_auditor_llm import ComplianceAuditorLLM
+from infrastructure.entrypoints.cli.audit import run_audit_cli
 from infrastructure.entrypoints.cli.ingest import run_ingest_cli
 from infrastructure.entrypoints.cli.prefilter import main as prefilter_main
 
@@ -48,6 +52,13 @@ class _RecordingRepository:
         self,
         tenant_id: str,
         norm_name: str,
+        article_refs: Sequence[str],
+        as_of_date: date,
+    ) -> list[NormativeChunk]:
+        return []
+
+    async def find_public_law_by_article_refs(
+        self,
         article_refs: Sequence[str],
         as_of_date: date,
     ) -> list[NormativeChunk]:
@@ -119,4 +130,67 @@ clauses:
         repository=_RecordingRepository(),
     )
     assert bad_code == 1
+    assert capsys.readouterr().err.strip()
+
+
+async def test_audit_cli_outputs_audit_report_json_and_handles_errors(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Run local audit CLI end-to-end with injected dependencies and exit 1 on errors."""
+    clean_repo = tmp_path / "clean-repo"
+    clean_repo.mkdir()
+    (clean_repo / "utils.py").write_text("import json\n", encoding="utf-8")
+
+    class _UnusedLLM:
+        async def audit_compliance(
+            self,
+            *,
+            tenant_id: str,
+            audit_date: date,
+            signals: Sequence[PrefilterSignal],
+            candidate_regulatory_tags: Sequence[str],
+            retrieved_chunks: Sequence[NormativeChunk],
+            guardrailed_payload: object,
+            correction_feedback: Sequence[str] = (),
+        ) -> AuditLLMOutput:
+            raise AssertionError("LLM should not run on clean repo short-circuit.")
+
+    llm: ComplianceAuditorLLM = _UnusedLLM()  # type: ignore[assignment]
+    code = await run_audit_cli(
+        [
+            "--tenant-id",
+            "acme_corp",
+            "--repo",
+            str(clean_repo),
+            "--audit-date",
+            "2026-08-02",
+            "--approved-provider",
+            "gemini",
+        ],
+        embedding_provider=_FakeEmbeddingProvider(),
+        repository=_RecordingRepository(),
+        auditor_llm=llm,
+    )
+    assert code == 0
+    report = AuditReport.model_validate_json(capsys.readouterr().out)
+    assert report.tenant_id == "acme_corp"
+    assert report.short_circuited is True
+
+    bad_date_code = await run_audit_cli(
+        ["--tenant-id", "acme_corp", "--repo", str(clean_repo), "--audit-date", "not-a-date"],
+        embedding_provider=_FakeEmbeddingProvider(),
+        repository=_RecordingRepository(),
+        auditor_llm=llm,
+    )
+    assert bad_date_code == 1
+    assert capsys.readouterr().err.strip()
+
+    bad_tenant_code = await run_audit_cli(
+        ["--tenant-id", "../bad", "--repo", str(clean_repo)],
+        embedding_provider=_FakeEmbeddingProvider(),
+        repository=_RecordingRepository(),
+        auditor_llm=llm,
+    )
+    assert bad_tenant_code == 1
     assert capsys.readouterr().err.strip()

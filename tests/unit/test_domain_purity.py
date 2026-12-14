@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import sys
 from pathlib import Path
 
 FORBIDDEN_DOMAIN_IMPORTS: frozenset[str] = frozenset(
@@ -29,6 +30,20 @@ FORBIDDEN_DOMAIN_IMPORTS: frozenset[str] = frozenset(
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DOMAIN_DIR = PROJECT_ROOT / "src" / "domain"
+APPLICATION_DIR = PROJECT_ROOT / "src" / "application"
+ALLOWED_APPLICATION_THIRD_PARTY: frozenset[str] = frozenset({"pydantic", "domain", "application"})
+
+
+def _extract_top_level_imports(source: str) -> set[str]:
+    tree = ast.parse(source)
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                found.add(alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            found.add(node.module.split(".")[0])
+    return found
 
 
 def find_forbidden_imports(source: str) -> set[str]:
@@ -78,3 +93,19 @@ def test_domain_layer_has_zero_forbidden_imports() -> None:
             violations[str(file_path.relative_to(PROJECT_ROOT))] = forbidden
 
     assert not violations, f"Forbidden imports detected in domain layer: {violations}"
+
+
+def test_application_layer_depends_only_on_stdlib_pydantic_and_domain() -> None:
+    """Inspect all .py files under src/application/ for infrastructure or framework imports."""
+    python_files = sorted(APPLICATION_DIR.rglob("*.py"))
+    assert python_files, f"Expected Python modules under {APPLICATION_DIR}"
+
+    allowed = set(sys.stdlib_module_names) | ALLOWED_APPLICATION_THIRD_PARTY | {"__future__"}
+    violations: dict[str, set[str]] = {}
+    for file_path in python_files:
+        imported = _extract_top_level_imports(file_path.read_text(encoding="utf-8"))
+        disallowed = imported - allowed
+        if disallowed:
+            violations[str(file_path.relative_to(PROJECT_ROOT))] = disallowed
+
+    assert not violations, f"Disallowed imports detected in application layer: {violations}"

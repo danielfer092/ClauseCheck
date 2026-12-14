@@ -20,10 +20,50 @@ DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parents[4] / "scripts" / "init-db
 
 
 def _split_sql_statements(sql_script: str) -> list[str]:
-    """Strip single-line comments and split a SQL script into individual statements."""
+    """Strip single-line comments and split SQL on ';' outside dollar-quoted or string blocks."""
     cleaned_lines = [line for line in sql_script.splitlines() if not line.lstrip().startswith("--")]
-    raw_statements = "\n".join(cleaned_lines).split(";")
-    return [stmt.strip() for stmt in raw_statements if stmt.strip()]
+    cleaned = "\n".join(cleaned_lines)
+
+    statements: list[str] = []
+    current: list[str] = []
+    in_dollar_quote = False
+    in_single_quote = False
+    index = 0
+    length = len(cleaned)
+
+    while index < length:
+        if not in_single_quote and cleaned[index : index + 2] == "$$":
+            in_dollar_quote = not in_dollar_quote
+            current.append("$$")
+            index += 2
+            continue
+
+        ch = cleaned[index]
+        if not in_dollar_quote and ch == "'":
+            if in_single_quote and index + 1 < length and cleaned[index + 1] == "'":
+                current.append("''")
+                index += 2
+                continue
+            in_single_quote = not in_single_quote
+            current.append(ch)
+            index += 1
+            continue
+
+        if ch == ";" and not in_dollar_quote and not in_single_quote:
+            stmt = "".join(current).strip()
+            if stmt:
+                statements.append(stmt)
+            current = []
+            index += 1
+            continue
+
+        current.append(ch)
+        index += 1
+
+    trailing = "".join(current).strip()
+    if trailing:
+        statements.append(trailing)
+    return statements
 
 
 class DatabaseManager:

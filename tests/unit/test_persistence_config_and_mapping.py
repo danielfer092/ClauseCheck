@@ -16,10 +16,12 @@ from domain.entities.normative_chunk import (
 )
 from domain.exceptions import EmbeddingDimensionError
 from infrastructure.config import PersistenceSettings
+from infrastructure.persistence.postgres.database import _split_sql_statements
 from infrastructure.persistence.postgres.models import NormativeChunkModel
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 INIT_DB_SQL = PROJECT_ROOT / "scripts" / "init-db.sql"
+DOCKER_COMPOSE_YML = PROJECT_ROOT / "docker-compose.yml"
 
 
 def test_persistence_settings_defaults_and_dimension_guard(
@@ -111,6 +113,31 @@ def test_init_db_sql_contains_idempotent_schema_constraints_and_indexes() -> Non
         "section_path TEXT NULL",
         "ADD COLUMN IF NOT EXISTS source_document TEXT NULL",
         "ADD COLUMN IF NOT EXISTS section_path TEXT NULL",
+        "idx_normative_chunks_public_article_temporal",
+        "WHERE source_type = 'public_law'",
+        "clausecheck_ingest",
+        "clausecheck_audit_ro",
+        "REVOKE ALL ON TABLE normative_chunks FROM PUBLIC",
+        "GRANT SELECT, INSERT, UPDATE ON TABLE normative_chunks TO clausecheck_ingest",
+        "GRANT SELECT ON TABLE normative_chunks TO clausecheck_audit_ro",
     ]
     for fragment in required_fragments:
         assert fragment in sql, f"Missing expected SQL DDL fragment: {fragment}"
+    assert "PASSWORD" not in sql.upper()
+
+
+def test_split_sql_statements_preserves_dollar_quoted_blocks() -> None:
+    """Verify _split_sql_statements keeps DO $$ ... END $$; intact as one statement."""
+    sql = INIT_DB_SQL.read_text(encoding="utf-8")
+    statements = _split_sql_statements(sql)
+    do_blocks = [stmt for stmt in statements if stmt.lstrip().upper().startswith("DO $$")]
+    assert len(do_blocks) == 1
+    assert "clausecheck_ingest" in do_blocks[0]
+    assert "clausecheck_audit_ro" in do_blocks[0]
+    assert do_blocks[0].rstrip().endswith("$$")
+
+
+def test_docker_compose_binds_postgres_to_loopback_only() -> None:
+    """Verify docker-compose.yml binds PostgreSQL strictly to 127.0.0.1."""
+    compose = DOCKER_COMPOSE_YML.read_text(encoding="utf-8")
+    assert '"127.0.0.1:5432:5432"' in compose

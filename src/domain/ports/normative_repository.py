@@ -42,3 +42,11 @@ class NormativeRepository(Protocol):
     ) -> list[NormativeChunk]:
         """Resolve active cross-referenced articles for norm_name under tenant isolation."""
         ...
+
+    async def find_public_law_by_article_refs(
+        self,
+        article_refs: Sequence[str],
+        as_of_date: date,
+    ) -> list[NormativeChunk]:
+        """Resolve active public_law chunks matching canonical article_refs across all norms."""
+        ...

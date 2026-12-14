@@ -29,6 +29,8 @@ dev = [
     "mypy>=1.13.0",
     "ruff>=0.7.0",
     "types-PyYAML>=6.0.12",
+    "bandit>=1.8.0",
+    "pip-audit>=2.7.0",
 ]
 
 [tool.ruff]

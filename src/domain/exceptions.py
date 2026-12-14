@@ -45,3 +45,15 @@ class EmbeddingProviderError(DomainError):
 
 class RepositoryScanError(DomainError):
     """Raised when a target repository root is invalid or inaccessible for scanning."""
+
+
+class LLMProviderError(DomainError):
+    """Raised when auditor LLM configuration is invalid or upstream inference fails."""
+
+
+class AuditEngineError(DomainError):
+    """Raised when audit orchestration preconditions or graph invariants are violated."""
+
+
+class PromptGuardrailError(DomainError):
+    """Raised when prompt-injection encapsulation or nonce invariants are violated."""
