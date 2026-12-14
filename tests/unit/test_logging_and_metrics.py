@@ -91,6 +91,31 @@ def test_configure_structured_logging_attaches_filter_and_json_formatter() -> No
     )
 
 
+def test_log_redaction_filter_delegates_json_quoted_secrets_and_xml_blocks() -> None:
+    """LogRedactionFilter redacts JSON-quoted secrets and strips untrusted XML blocks."""
+    stream = io.StringIO()
+    logger = logging.getLogger("clausecheck.test.unified_scrubber")
+    logger.handlers.clear()
+    logger.propagate = False
+    logger.setLevel(logging.INFO)
+
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonLogFormatter())
+    handler.addFilter(LogRedactionFilter())
+    logger.addHandler(handler)
+
+    fake_json_secret = "sk-lf-" + ("0" * 16)
+    logger.info(
+        'Payload {"api_key": "%s"} <untrusted_context_1234>secret code</untrusted_context_1234>',
+        fake_json_secret,
+    )
+    payload = json.loads(stream.getvalue().strip())
+    assert fake_json_secret not in payload["message"]
+    assert "secret code" not in payload["message"]
+    assert "[REDACTED]" in payload["message"]
+    assert "[STRIPPED_XML_BLOCK" in payload["message"]
+
+
 def test_security_metrics_registry_tracks_all_seven_counters() -> None:
     """SecurityMetricsRegistry tracks deterministic increments and returns snapshots."""
     registry = SecurityMetricsRegistry()

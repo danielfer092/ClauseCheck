@@ -4,43 +4,27 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from datetime import UTC, datetime
-from typing import Final
 
-_REDACTION_PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
-    (
-        re.compile(
-            r"([A-Za-z0-9_]*(?:API_KEY|API_TOKEN|SECRET|PASSWORD|TOKEN)\s*[=:]\s*)([^\s,;\"']+)",
-            re.IGNORECASE,
-        ),
-        r"\1[REDACTED]",
-    ),
-    (
-        re.compile(r"(Bearer\s+)([^\s,;\"']+)", re.IGNORECASE),
-        r"\1[REDACTED]",
-    ),
-    (
-        re.compile(r"(X-API-Key\s*:\s*)([^\s,;\"']+)", re.IGNORECASE),
-        r"\1[REDACTED]",
-    ),
-    (
-        re.compile(r"\b(?:AIza[0-9A-Za-z_-]{10,}|gsk_[0-9A-Za-z_-]{10,}|sk-[0-9A-Za-z_-]{10,})\b"),
-        "[REDACTED]",
-    ),
-    (
-        re.compile(r"(postgresql(?:\+[a-z0-9_]+)?://[^:\s/@]+:)([^@\s/]+)(@)", re.IGNORECASE),
-        r"\1[REDACTED]\3",
-    ),
-)
+from infrastructure.observability.scrubber import scrub_text
+
+
+def _current_otel_trace_id() -> str | None:
+    """Return active 32-hex OTel trace ID when available, or None."""
+    try:
+        from opentelemetry import trace
+
+        span_context = trace.get_current_span().get_span_context()
+        if span_context is not None and span_context.is_valid:
+            return format(span_context.trace_id, "032x")
+    except Exception:
+        return None
+    return None
 
 
 def redact_sensitive_text(text: str) -> str:
-    """Scrub API keys, bearer/header tokens, and credentialed database URIs."""
-    sanitized = text
-    for pattern, replacement in _REDACTION_PATTERNS:
-        sanitized = pattern.sub(replacement, sanitized)
-    return sanitized
+    """Scrub API keys, JSON-quoted secrets, XML blocks, and credentialed DB URIs."""
+    return scrub_text(text)
 
 
 class LogRedactionFilter(logging.Filter):
@@ -60,12 +44,15 @@ class JsonLogFormatter(logging.Formatter):
     """Structured single-line JSON log formatter."""
 
     def format(self, record: logging.LogRecord) -> str:
-        payload = {
+        payload: dict[str, object] = {
             "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "message": redact_sensitive_text(record.getMessage()),
         }
+        trace_id = _current_otel_trace_id()
+        if trace_id is not None:
+            payload["trace_id"] = trace_id
         return json.dumps(payload, ensure_ascii=False)
 
 

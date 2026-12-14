@@ -20,3 +20,5 @@ tests/
 specs/
 docs/
 .agent/
+.local/
+logs/
