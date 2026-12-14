@@ -53,13 +53,19 @@ def test_json_formatter_and_log_redaction_filter_scrub_secrets_and_db_uris() -> 
     handler.addFilter(LogRedactionFilter())
     logger.addHandler(handler)
 
+    fake_google_key = "AIza" + ("0" * 16)
+    fake_groq_key = "gsk_" + ("0" * 16)
+    fake_bearer = "bearer_" + ("0" * 12)
+    fake_api_key = "client_" + ("0" * 12)
+    fake_db_pass = "dbpass_" + ("0" * 12)
+
     logger.info(
-        "Auth fail GOOGLE_API_KEY=AIzaSySecretKey123456 "
-        "GROQ_API_KEY=gsk_super_secret_token_999 "
-        "Authorization: Bearer bearer_tok_abc "
-        "X-API-Key: client-secret-xyz "
-        "db=%s",
-        "postgresql+asyncpg://compliance:SuperSecretPass@db.internal:5432/compliance_db",
+        "Auth fail GOOGLE_API_KEY=%s GROQ_API_KEY=%s Authorization: Bearer %s X-API-Key: %s db=%s",
+        fake_google_key,
+        fake_groq_key,
+        fake_bearer,
+        fake_api_key,
+        f"postgresql+asyncpg://compliance:{fake_db_pass}@db.internal:5432/compliance_db",
     )
 
     payload = json.loads(stream.getvalue().strip())
@@ -67,11 +73,11 @@ def test_json_formatter_and_log_redaction_filter_scrub_secrets_and_db_uris() -> 
     assert payload["logger"] == "clausecheck.test.redaction"
     msg = payload["message"]
     for leaked in (
-        "AIzaSySecretKey123456",
-        "gsk_super_secret_token_999",
-        "bearer_tok_abc",
-        "client-secret-xyz",
-        "SuperSecretPass",
+        fake_google_key,
+        fake_groq_key,
+        fake_bearer,
+        fake_api_key,
+        fake_db_pass,
     ):
         assert leaked not in msg
     assert "[REDACTED]" in msg

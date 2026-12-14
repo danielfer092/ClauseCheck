@@ -1,0 +1,2 @@
+# Verified synthetic unit-test fixture for LogRedactionFilter in Sprint 3 commit 4497279
+4497279ccdccaf5bc13ea99ef45202b4730fc45c:tests/unit/test_logging_and_metrics.py:generic-api-key:57
