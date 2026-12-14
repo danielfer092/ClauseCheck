@@ -20,6 +20,7 @@ metadata:
 2. **Never Force-Push `main`:** Force-pushing to `main` (`git push --force`) is strictly forbidden.
 3. **Clean Commit Attribution:** Do NOT include `Co-Authored-By:` or AI attribution trailers in commit messages or PR descriptions.
 4. **No Unverified Code:** Never open a PR if `specs/NNN-feature-name/state.yaml` does not have `gates.verify_passed: true`.
+5. **`README.md` Up to Date:** Never open a PR until `README.md` reflects the sprint's deliverables, real usage/verification commands, security/architecture baseline updates, and current Roadmap checklist.
 
 ## Phase 1: Starting a Sprint Branch
 1. Verify working tree is clean (`git status --short`).
@@ -37,7 +38,7 @@ uv run mypy src
 uv run pytest tests/unit/test_domain_purity.py -v
 uv run pytest -v
 ```
-Verify `git diff --cached` / `git status` contains zero secrets (`.env`), caches, or unintended files.
+Verify `git diff --cached` / `git status` contains zero secrets (`.env`), caches, or unintended files, and confirm `README.md` reflects the completed sprint deliverables, commands, and roadmap status.
 
 ## Phase 3: Commit & PR Formatting
 - **Commit Format (Conventional Commits in English):**
