@@ -61,3 +61,11 @@ class PromptGuardrailError(DomainError):
 
 class ObservabilityConfigError(DomainError):
     """Raised when observability settings violate TLS, SSRF, HMAC, or auth invariants."""
+
+
+class ArtifactExportError(DomainError):
+    """Raised when compliance artifact serialization or export preconditions fail."""
+
+
+class MCPBoundaryError(DomainError):
+    """Raised when an MCP transport, workspace confinement, or auth boundary is violated."""

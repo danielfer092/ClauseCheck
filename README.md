@@ -13,6 +13,7 @@ Built on a strict **Hexagonal Architecture** with **Spec-Driven Development (SDD
 - **Stateful LangGraph Audit Engine & Hierarchy Resolution:** Orchestrates pre-filter short-circuiting, retrieval, guardrails, structured LLM auditing (default `gemini-3.5-flash-lite`, plus Ollama and Groq adapters), and bounded self-correction while enforcing `EU_REGULATION > NATIONAL_LAW > OFFICIAL_GUIDELINE > INTERNAL_POLICY`.
 - **Fail-Closed Deterministic Citation Grounding:** Validates every candidate finding (`chunk_id`, canonicalized `article_ref`, `valid_from`) against active retrieved chunks before accepting it into `AuditReport.findings`, quarantining ungrounded claims with `needs_human_review=True` (`ADR-0005`).
 - **Privacy-Preserving Observability & Security Audit Trail (`ADR-0006`):** Exposes a pure domain `TelemetryPort` composed via a single 3-mode `.env` factory (Mode 0 Off default, Mode 1 Local self-hosted OTel stack, Mode 2 managed SaaS), protected by a unified fail-closed privacy scrubber and unsampled `SecurityAuditEvent` JSON emission.
+- **Shift-Left IDE MCP Server & CI/CD Compliance Artifacts (`ADR-0007`):** Exposes 4 high-level snapshot/lookup tools on `MCPServer` (`mcp>=2.0`, `stdio` local + remote `streamable_http` boundary), pure OASIS **SARIF v2.1.0** export, **Model Cards**, **EU AI Act Article 50 Transparency Notices**, and a hardened reusable GitHub Action / workflow (`compliance-gate.yml`).
 - **Pure Domain & Application Core:** `src/domain/` and `src/application/` enforce zero infrastructure/SDK coupling, verified automatically via AST purity tests (`ADR-0001`).
 
 ---
@@ -22,6 +23,7 @@ Built on a strict **Hexagonal Architecture** with **Spec-Driven Development (SDD
 - **OWASP LLM01 Random-Nonce XML Guardrails (`ADR-0005`):** Encapsulates untrusted repository prose, code excerpts, signals, and tags inside per-audit `>=128-bit` cryptographic random-nonce XML delimiters (`<untrusted_context_{nonce}>`, `<scanned_code_{nonce}>`) after stripping ASCII control characters and neutralizing tag breakouts.
 - **Hardened FastAPI REST Surface:** Defaults to `ENVIRONMENT="production"` (disabling `/docs`, `/redoc`, `/openapi.json`), enforces constant-time `X-API-Key` tenant binding (`hmac.compare_digest`), sliding-window per-IP/tenant rate limiting (`429` + `Retry-After`), Zero-Trust `tenant_id` allowlist (`^[a-zA-Z0-9_-]{1,64}$`), ASCII control-character path rejection, AST DoS protection, 5 defensive HTTP security headers, optional bearer-protected `/metrics`, and `LogRedactionFilter` unified with `scrubber.py` (`SecretStr`).
 - **Fail-Closed Telemetry Privacy & Fail-Open Availability (`ADR-0006`):** Strips credentials, quoted JSON/env secrets, `<untrusted_context_*>` / `<scanned_code_*>` XML blocks, and `internal_policy` text before export (dropping payloads fail-closed on scrubber errors), enforces anti-SSRF URL validation and production HTTPS rules in `ObservabilitySettings`, pseudonymizes tenant/actor/IP identifiers via dedicated `OBSERVABILITY_HMAC_KEY`, and uses bounded non-blocking exporters so unavailable collectors never break audits.
+- **MCP Dual-Transport Trust Boundary & Artifact Hardening (`ADR-0007`):** Enforces `stderr`-only logs and `SecurityAuditEmitter` under `stdio` (preserving pure JSON-RPC `stdout`), confines local `repository_path` to `MCP_ALLOWED_ROOT`, forbids server-side `repository_path` / disk writes on remote `streamable_http` (`ResourceSecurity` + fail-closed `TokenVerifier` seam), blocks unverified citations (`citation_verified=False`) from SARIF/Model Cards/Art. 50 notices, normalizes SARIF relative POSIX URIs, escapes HTML/Markdown/GitHub workflow commands, and persists CI artifacts prior to fail-closed exit code `2`.
 - **Least-Privilege Persistence & Hardened Container:** Separates `clausecheck_ingest` (`SELECT, INSERT, UPDATE`) from `clausecheck_audit_ro` (`SELECT` only) in `scripts/init-db.sql`, binds PostgreSQL and the optional `observability` Docker Compose profile exclusively to `127.0.0.1`, and ships a non-root multi-stage `Dockerfile` with OS security upgrades validated by Bandit, `pip-audit --strict --skip-editable`, Trivy (`HIGH,CRITICAL`), and Gitleaks.
 - **Threat Model & ADRs:** Documented in [`docs/security/threat-model.md`](docs/security/threat-model.md) and [`docs/adr/0000-index.md`](docs/adr/0000-index.md).
 
@@ -45,7 +47,7 @@ src/
 ## Tech Stack
 
 - **Language & Tooling:** Python 3.12+, `uv`, `ruff`, `mypy --strict`, `pytest`, `bandit`, `pip-audit`
-- **Orchestration & API:** `langgraph`, `langchain-core`, `fastapi`, `uvicorn`, `httpx`, `tenacity`
+- **Orchestration, API & MCP:** `langgraph`, `langchain-core`, `fastapi`, `uvicorn`, `mcp` (`MCPServer`), `httpx`, `tenacity`
 - **Persistence & Vector Search:** PostgreSQL 16 + `pgvector` (768-dim embeddings + GIN FTS + RRF)
 - **LLM & Embeddings:** `gemini-3.5-flash-lite` (default auditor), `gemini-embedding-001` (768-dim), plus Ollama and Groq adapters
 - **Observability & Auditing:** `opentelemetry-api`/`sdk`/`exporter-otlp-proto-http`, `prometheus-client`, `sentry-sdk`, `langfuse`, `langsmith` (all opt-in via `.env`, disabled externally by default)
@@ -96,7 +98,16 @@ uv run python -m infrastructure.entrypoints.cli.audit `
   --tenant-id acme_corp `
   --repo . `
   --audit-date 2026-08-02 `
-  --approved-provider gemini
+  --approved-provider gemini `
+  --sarif-out clausecheck-results.sarif `
+  --model-card-out clausecheck-model-card.md `
+  --transparency-notice-out clausecheck-art50-notice.md `
+  --pr-comment-out clausecheck-pr-summary.md `
+  --fail-on-risk HIGH
+
+# Start ClauseCheck MCPServer over stdio (for Claude Code, OpenCode, Cursor / Antigravity; see docs/mcp/)
+$env:MCP_ALLOWED_ROOT = "."
+uv run python -m infrastructure.entrypoints.mcp.server
 
 # Start hardened FastAPI server (requires AUDIT_API_KEYS_JSON in production mode)
 uv run uvicorn infrastructure.entrypoints.api.app:create_app --factory --host 127.0.0.1 --port 8000
@@ -156,5 +167,5 @@ uv run pytest tests/e2e -m e2e -v
 - [x] **Sprint 2 (`002-ingestion-and-prefilter`):** Structural parser for EU AI Act / GDPR / AEPD / internal policies, 768-dim embedding adapter, and zero-cost AST + manifest repository scanner.
 - [x] **Sprint 3 (`003-langgraph-audit-engine`):** Stateful LangGraph compliance audit engine, `ADR-0005` random-nonce XML guardrails, fail-closed citation grounding, hardened FastAPI/CLI surfaces, least-privilege DB roles, non-root container, and threat model.
 - [x] **Sprint 4 (`004-privacy-preserving-observability`):** Privacy-preserving observability & security audit trail (`ADR-0006`) — `TelemetryPort`, 3-mode `.env` adapter factory, fail-closed `scrubber.py` unified with `logging.py`, unsampled `security_audit.py`, OpenTelemetry spans/low-cardinality metrics + protected `/metrics`, hardened Sentry, scrubbed Langfuse / LangSmith tracing, loopback `observability` Docker profile, and git-ignored dependency inventory.
-- [ ] **Sprint 5 — IDE MCP Server, Transparency Generators & CI/CD Gates:** `FastMCP` local server, Model Cards / EU AI Act Art. 50 notices, SARIF export, and GitHub Actions PR integration.
+- [x] **Sprint 5 (`005-mcp-server-and-sarif`) — IDE MCP Server, Transparency Generators & CI/CD Gates:** `MCPServer` (`mcp>=2.0`, `stdio` + remote `streamable_http` seam, `ADR-0007`), zero-friction `docs/mcp/` templates, pure OASIS SARIF v2.1.0 & Model Card / EU AI Act Art. 50 notice generators, CLI `--*-out` + `--fail-on-risk` gate, and hardened reusable GitHub Actions workflow (`compliance-gate.yml`).
 - [ ] **Sprint 6 — Cloud Deployment, Auth, Evaluation & Production Hardening:** Ragas benchmark suite, off-host SIEM/WORM shipping, PostgreSQL `pgaudit`, self-hosted Langfuse stack, authentication hardening, and cloud deployment.

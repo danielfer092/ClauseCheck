@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import PurePosixPath
 from typing import Final, Literal
 from urllib.parse import urlsplit
@@ -9,11 +10,13 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from domain.entities.audit import validate_tenant_id
 from domain.entities.normative_chunk import EMBEDDING_DIMENSION
 from domain.exceptions import (
     DomainError,
     EmbeddingDimensionError,
     LLMProviderError,
+    MCPBoundaryError,
     ObservabilityConfigError,
 )
 
@@ -344,3 +347,66 @@ class ObservabilitySettings(BaseSettings):
             raise ObservabilityConfigError(
                 "LANGSMITH_API_KEY is required when OBSERVABILITY_LLM_BACKEND='langsmith'."
             )
+
+
+_MCP_CONTROL_CHARS_RE: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f\x7f]")
+
+
+class MCPSettings(BaseSettings):
+    """Typed configuration for ClauseCheck MCPServer dual-transport and confinement."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        populate_by_name=True,
+    )
+
+    mcp_transport: Literal["stdio", "streamable_http"] = "stdio"
+    mcp_allowed_root: str | None = None
+    mcp_host: str = "127.0.0.1"
+    mcp_port: int = Field(default=8001, ge=1, le=65535)
+    mcp_streamable_http_path: str = "/mcp"
+    mcp_max_request_body_bytes: int = Field(default=1_048_576, ge=4096, le=4_194_304)
+    mcp_allowed_hosts: list[str] = Field(default_factory=lambda: ["127.0.0.1:*", "localhost:*"])
+    mcp_allowed_origins: list[str] = Field(default_factory=list)
+    mcp_default_tenant_id: str | None = None
+    mcp_allow_local_artifact_writes: bool = False
+    mcp_max_query_chars: int = Field(default=1000, ge=10, le=4000)
+
+    @field_validator("mcp_allowed_root", mode="before")
+    @classmethod
+    def _validate_allowed_root(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise MCPBoundaryError("MCP_ALLOWED_ROOT must be a string path.")
+        if _MCP_CONTROL_CHARS_RE.search(value):
+            raise MCPBoundaryError("MCP_ALLOWED_ROOT must not contain control characters.")
+        cleaned = value.strip()
+        return cleaned if cleaned else None
+
+    @field_validator("mcp_default_tenant_id", mode="before")
+    @classmethod
+    def _validate_default_tenant_id(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, str) and not value.strip():
+            return None
+        return validate_tenant_id(value)
+
+    @field_validator("mcp_streamable_http_path", mode="before")
+    @classmethod
+    def _validate_http_path(cls, value: object) -> str:
+        if not isinstance(value, str):
+            raise MCPBoundaryError("mcp_streamable_http_path must be a string.")
+        cleaned = value.strip()
+        if (
+            not cleaned.startswith("/")
+            or ".." in PurePosixPath(cleaned).parts
+            or _MCP_CONTROL_CHARS_RE.search(cleaned)
+        ):
+            raise MCPBoundaryError(
+                "mcp_streamable_http_path must start with '/' without traversal or control chars."
+            )
+        return cleaned

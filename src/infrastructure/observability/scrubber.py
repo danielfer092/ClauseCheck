@@ -324,3 +324,11 @@ def pseudonymize_identifier(
         key_bytes = hmac_key.get_secret_value().encode("utf-8")
         return hmac.new(key_bytes, cleaned.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
     return "dev:" + hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:12]
+
+
+class DefaultTextScrubber:
+    """Infrastructure adapter implementing TextScrubberPort via canonical scrub_text."""
+
+    def scrub(self, text: str) -> str:
+        """Redact secrets, tokens, and untrusted XML blocks from artifact text."""
+        return scrub_text(text)

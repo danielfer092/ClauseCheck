@@ -1,0 +1,151 @@
+name: ClauseCheck Reusable Compliance Gate
+
+on:
+  workflow_call:
+    inputs:
+      tenant-id:
+        description: "Tenant identifier matching ^[a-zA-Z0-9_-]{1,64}$."
+        required: true
+        type: string
+      repository-path:
+        description: "Target repository root path."
+        required: false
+        type: string
+        default: "."
+      audit-date:
+        description: "Optional ISO date (YYYY-MM-DD)."
+        required: false
+        type: string
+        default: ""
+      approved-providers:
+        description: "Comma-separated approved AI provider slugs."
+        required: false
+        type: string
+        default: ""
+      fail-on-risk:
+        description: "Risk threshold (UNACCEPTABLE | HIGH | LIMITED | NONE)."
+        required: false
+        type: string
+        default: "HIGH"
+      force-llm:
+        description: "Bypass zero-cost pre-filter short-circuiting."
+        required: false
+        type: boolean
+        default: false
+      upload-sarif:
+        description: "Upload SARIF v2.1.0 to GitHub Code Scanning."
+        required: false
+        type: boolean
+        default: true
+      comment-pr:
+        description: "Upsert idempotent PR compliance summary comment."
+        required: false
+        type: boolean
+        default: true
+      generate-artifacts:
+        description: "Generate Model Card, Art. 50 Notice, and PR summary."
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      DATABASE_URL:
+        required: false
+      GOOGLE_API_KEY:
+        required: false
+      GROQ_API_KEY:
+        required: false
+      OBSERVABILITY_HMAC_KEY:
+        required: false
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: write
+
+jobs:
+  compliance-gate:
+    name: ClauseCheck Compliance Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install locked dependencies
+        run: uv sync --frozen --extra dev
+
+      - name: Execute ClauseCheck audit and generate artifacts
+        id: audit
+        uses: ./.github/actions/clausecheck-audit
+        with:
+          tenant-id: ${{ inputs.tenant-id }}
+          repository-path: ${{ inputs.repository-path }}
+          audit-date: ${{ inputs.audit-date }}
+          approved-providers: ${{ inputs.approved-providers }}
+          fail-on-risk: ${{ inputs.fail-on-risk }}
+          force-llm: ${{ inputs.force-llm }}
+          generate-artifacts: ${{ inputs.generate-artifacts }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OBSERVABILITY_HMAC_KEY: ${{ secrets.OBSERVABILITY_HMAC_KEY }}
+
+      - name: Upload SARIF v2.1.0 to GitHub Code Scanning
+        if: always() && inputs.upload-sarif && hashFiles(steps.audit.outputs.sarif-path) != ''
+        uses: github/codeql-action/upload-sarif@ff0a06e83cb2de871e5a09832bc6a81e7276941f # v3.28.18
+        with:
+          sarif_file: ${{ steps.audit.outputs.sarif-path }}
+          category: clausecheck-compliance
+
+      - name: Upsert idempotent PR compliance summary comment
+        if: always() && inputs.comment-pr && github.event_name == 'pull_request' && hashFiles(steps.audit.outputs.pr-comment-path) != ''
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          PR_SUMMARY_FILE: ${{ steps.audit.outputs.pr-comment-path }}
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- clausecheck-compliance-summary -->';
+            const body = fs.readFileSync(process.env.PR_SUMMARY_FILE, 'utf8');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => typeof c.body === 'string' && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
+
+      - name: Enforce fail-closed compliance gate
+        if: always()
+        env:
+          AUDIT_EXIT_CODE: ${{ steps.audit.outputs.exit-code }}
+        run: |
+          if [ "${AUDIT_EXIT_CODE}" != "0" ]; then
+            echo "ClauseCheck compliance gate failed with exit code ${AUDIT_EXIT_CODE}." >&2
+            exit "${AUDIT_EXIT_CODE:-1}"
+          fi

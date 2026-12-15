@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import tomllib
 from pathlib import Path
 
@@ -75,3 +77,80 @@ def test_ci_workflow_enforces_bandit_pip_audit_and_trivy_container_scan() -> Non
     assert trivy_with["exit-code"] == "1"
     assert "HIGH" in trivy_with["severity"]
     assert "CRITICAL" in trivy_with["severity"]
+
+
+def test_mcp_client_templates_and_env_example_are_valid_and_secret_free() -> None:
+    """Verify docs/mcp/ templates and .env.example contain no secrets or user paths."""
+    template_paths = [
+        PROJECT_ROOT / "docs" / "mcp" / "claude-code.mcp.json",
+        PROJECT_ROOT / "docs" / "mcp" / "opencode.json",
+        PROJECT_ROOT / "docs" / "mcp" / "cursor-antigravity.mcp.json",
+    ]
+    for path in template_paths:
+        assert path.exists(), f"Missing MCP client template: {path}"
+        raw = path.read_text(encoding="utf-8")
+        assert "C:\\Users" not in raw
+        assert "/Users/" not in raw
+        assert "/home/" not in raw
+        assert "AIza" not in raw
+        assert "gsk_" not in raw
+        parsed = json.loads(raw)
+        serialized = json.dumps(parsed)
+        assert "infrastructure.entrypoints.mcp.server" in serialized
+        assert "MCP_ALLOWED_ROOT" in serialized
+
+    assert (PROJECT_ROOT / "docs" / "mcp" / "README.md").exists()
+    env_example = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8")
+    for key in ("MCP_TRANSPORT=", "MCP_ALLOWED_ROOT=", "MCP_ALLOW_LOCAL_ARTIFACT_WRITES="):
+        assert key in env_example
+
+
+def test_reusable_compliance_workflow_and_composite_action_security() -> None:
+    """Verify SHA-40 pinning, minimal permissions, env:-bound inputs, and idempotent PR marker."""
+    sha_pin_re = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+
+    action_path = PROJECT_ROOT / ".github" / "actions" / "clausecheck-audit" / "action.yml"
+    workflow_path = PROJECT_ROOT / ".github" / "workflows" / "compliance-gate.yml"
+    assert action_path.exists(), "Composite GitHub Action must exist."
+    assert workflow_path.exists(), "Reusable compliance-gate workflow must exist."
+
+    action_raw = action_path.read_text(encoding="utf-8")
+    action_data = yaml.safe_load(action_raw)
+    assert action_data["runs"]["using"] == "composite"
+    for step in action_data["runs"]["steps"]:
+        run_block = str(step.get("run", ""))
+        assert "${{ inputs." not in run_block
+        assert "${{ github.event." not in run_block
+
+    workflow_raw = workflow_path.read_text(encoding="utf-8")
+    workflow_data = yaml.safe_load(workflow_raw)
+    # PyYAML parses unquoted 'on:' as boolean True
+    triggers = workflow_data.get("on", workflow_data.get(True))
+    assert "workflow_call" in triggers
+    assert "pull_request_target" not in triggers
+
+    perms = workflow_data["permissions"]
+    assert perms == {
+        "contents": "read",
+        "security-events": "write",
+        "pull-requests": "write",
+    }
+
+    job = workflow_data["jobs"]["compliance-gate"]
+    steps = job["steps"]
+    for step in steps:
+        run_block = str(step.get("run", ""))
+        assert "${{ inputs." not in run_block
+        assert "${{ github.event." not in run_block
+        uses = step.get("uses")
+        if uses and not str(uses).startswith("./"):
+            assert sha_pin_re.fullmatch(str(uses).strip()), f"Action not SHA-40 pinned: {uses}"
+        if uses and str(uses).startswith("actions/checkout@"):
+            assert step.get("with", {}).get("persist-credentials") is False
+
+    upload_steps = [
+        s for s in steps if str(s.get("uses", "")).startswith("github/codeql-action/upload-sarif@")
+    ]
+    assert len(upload_steps) == 1
+    assert "always()" in str(upload_steps[0].get("if", ""))
+    assert "<!-- clausecheck-compliance-summary -->" in workflow_raw

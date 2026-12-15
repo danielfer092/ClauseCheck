@@ -10,5 +10,6 @@ This directory documents transversal architectural decisions for **ClauseCheck**
 | [0004](0004-zero-cost-ast-prefilter-before-llm-invocation.md) | Zero-Cost Deterministic AST Pre-Filter Before LLM Invocation | Accepted | Sprint 2–3 |
 | [0005](0005-random-nonce-xml-guardrails-and-fail-closed-grounding.md) | Random-Nonce XML Guardrails and Fail-Closed Citation Grounding | Accepted | Sprint 3–6 |
 | [0006](0006-privacy-preserving-observability.md) | Privacy-Preserving Observability, Security Audit Trail, and Intrusion Alerting | Accepted | Sprint 4–6 |
+| [0007](0007-mcp-dual-transport-and-compliance-artifact-export.md) | MCP Dual-Transport Trust Boundary and Deterministic Compliance Artifact Export | Accepted | Sprint 5–6 |
 
 Related security documentation: [`docs/security/threat-model.md`](../security/threat-model.md).
