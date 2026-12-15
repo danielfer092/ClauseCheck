@@ -1,0 +1,28 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "clausecheck": {
+      "type": "local",
+      "command": [
+        "uv",
+        "run",
+        "--directory",
+        ".",
+        "python",
+        "-m",
+        "infrastructure.entrypoints.mcp.server"
+      ],
+      "environment": {
+        "PYTHONPATH": "src",
+        "MCP_TRANSPORT": "stdio",
+        "MCP_ALLOWED_ROOT": ".",
+        "MCP_ALLOW_LOCAL_ARTIFACT_WRITES": "false",
+        "DATABASE_URL": "${DATABASE_URL}",
+        "LLM_PROVIDER": "gemini",
+        "GOOGLE_API_KEY": "${GOOGLE_API_KEY}",
+        "SECURITY_AUDIT_STREAM": "stderr"
+      },
+      "enabled": true
+    }
+  }
+}
