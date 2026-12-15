@@ -30,6 +30,7 @@ FORBIDDEN_DOMAIN_IMPORTS: frozenset[str] = frozenset(
         "langfuse",
         "langsmith",
         "prometheus_client",
+        "mcp",
     }
 )
 
@@ -73,11 +74,13 @@ def test_forbidden_import_detector_catches_synthetic_violations() -> None:
     sample = (
         "import os\n"
         "import sqlalchemy\n"
+        "import mcp\n"
+        "from mcp.server.mcpserver import MCPServer\n"
         "from pgvector.sqlalchemy import Vector\n"
         "from dotenv import load_dotenv\n"
         "from pydantic import BaseModel\n"
     )
-    assert find_forbidden_imports(sample) == {"os", "sqlalchemy", "pgvector", "dotenv"}
+    assert find_forbidden_imports(sample) == {"os", "sqlalchemy", "mcp", "pgvector", "dotenv"}
 
 
 def test_domain_package_is_importable_from_src_root() -> None:

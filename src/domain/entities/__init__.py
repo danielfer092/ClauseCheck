@@ -1,5 +1,11 @@
 """Domain entities package."""
 
+from domain.entities.artifacts import (
+    ComplianceArtifactBundle,
+    ComplianceArtifactFormat,
+    NormativeQueryResultItem,
+    RiskGateThreshold,
+)
 from domain.entities.audit import (
     TENANT_ID_PATTERN,
     AuditLLMOutput,
@@ -47,6 +53,8 @@ __all__ = [
     "AuditReport",
     "CandidateFinding",
     "CitationVerificationOutcome",
+    "ComplianceArtifactBundle",
+    "ComplianceArtifactFormat",
     "DependencyEntry",
     "DocstringEntry",
     "DynamicImportCall",
@@ -60,12 +68,14 @@ __all__ = [
     "InlineFileArtifact",
     "InlineRepositoryPayload",
     "NormativeChunk",
+    "NormativeQueryResultItem",
     "ParsedClauseDraft",
     "ParsedLegalDocument",
     "PrefilterAssessment",
     "PrefilterSignal",
     "RepositoryScanSnapshot",
     "RetrievedChunkProvenance",
+    "RiskGateThreshold",
     "RiskLevel",
     "ScanWarning",
     "ScanWarningCode",

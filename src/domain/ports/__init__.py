@@ -1,6 +1,7 @@
 """Domain ports package."""
 
 from domain.ports.audit_engine import AuditEngine
+from domain.ports.compliance_artifacts import TextScrubberPort
 from domain.ports.compliance_auditor_llm import ComplianceAuditorLLM
 from domain.ports.embedding_provider import EmbeddingProvider
 from domain.ports.legal_document_parser import LegalDocumentParser
@@ -38,5 +39,6 @@ __all__ = [
     "TelemetryPort",
     "TelemetrySpanHandle",
     "TelemetrySurface",
+    "TextScrubberPort",
     "TokenType",
 ]
