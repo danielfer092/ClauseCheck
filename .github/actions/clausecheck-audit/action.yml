@@ -1,0 +1,126 @@
+name: "ClauseCheck Compliance Audit"
+description: "Run ClauseCheck deterministic compliance audit, emit SARIF v2.1.0 & transparency artifacts, and enforce fail-closed risk gating."
+
+inputs:
+  tenant-id:
+    description: "Tenant identifier matching ^[a-zA-Z0-9_-]{1,64}$."
+    required: true
+  repository-path:
+    description: "Target repository root path."
+    required: false
+    default: "."
+  audit-date:
+    description: "Optional point-in-time ISO date (YYYY-MM-DD)."
+    required: false
+    default: ""
+  approved-providers:
+    description: "Comma-separated list of tenant-approved AI provider slugs."
+    required: false
+    default: ""
+  fail-on-risk:
+    description: "Risk gate threshold (UNACCEPTABLE | HIGH | LIMITED | NONE)."
+    required: false
+    default: "HIGH"
+  force-llm:
+    description: "Set to 'true' to bypass zero-cost pre-filter short-circuiting."
+    required: false
+    default: "false"
+  generate-artifacts:
+    description: "Set to 'true' to generate Model Card, Art. 50 Notice, and PR summary alongside SARIF."
+    required: false
+    default: "true"
+  sarif-path:
+    description: "Output path for SARIF v2.1.0 JSON."
+    required: false
+    default: "clausecheck-results.sarif"
+  model-card-path:
+    description: "Output path for Model Card Markdown."
+    required: false
+    default: "clausecheck-model-card.md"
+  transparency-notice-path:
+    description: "Output path for EU AI Act Art. 50 Transparency Notice Markdown."
+    required: false
+    default: "clausecheck-art50-notice.md"
+  pr-comment-path:
+    description: "Output path for idempotent PR summary Markdown."
+    required: false
+    default: "clausecheck-pr-summary.md"
+
+outputs:
+  exit-code:
+    description: "CLI exit code (0=pass, 1=error, 2=compliance gate blocked)."
+    value: ${{ steps.run-audit.outputs.exit-code }}
+  sarif-path:
+    description: "Generated SARIF v2.1.0 file path."
+    value: ${{ steps.run-audit.outputs.sarif-path }}
+  model-card-path:
+    description: "Generated Model Card file path."
+    value: ${{ steps.run-audit.outputs.model-card-path }}
+  transparency-notice-path:
+    description: "Generated Art. 50 Transparency Notice file path."
+    value: ${{ steps.run-audit.outputs.transparency-notice-path }}
+  pr-comment-path:
+    description: "Generated PR Summary file path."
+    value: ${{ steps.run-audit.outputs.pr-comment-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run ClauseCheck Compliance CLI
+      id: run-audit
+      shell: bash
+      env:
+        PYTHONPATH: "src"
+        INPUT_TENANT_ID: ${{ inputs.tenant-id }}
+        INPUT_REPO_PATH: ${{ inputs.repository-path }}
+        INPUT_AUDIT_DATE: ${{ inputs.audit-date }}
+        INPUT_APPROVED_PROVIDERS: ${{ inputs.approved-providers }}
+        INPUT_FAIL_ON_RISK: ${{ inputs.fail-on-risk }}
+        INPUT_FORCE_LLM: ${{ inputs.force-llm }}
+        INPUT_GENERATE_ARTIFACTS: ${{ inputs.generate-artifacts }}
+        INPUT_SARIF_PATH: ${{ inputs.sarif-path }}
+        INPUT_MODEL_CARD_PATH: ${{ inputs.model-card-path }}
+        INPUT_TRANSPARENCY_PATH: ${{ inputs.transparency-notice-path }}
+        INPUT_PR_COMMENT_PATH: ${{ inputs.pr-comment-path }}
+      run: |
+        set +e
+        args=(
+          --tenant-id "${INPUT_TENANT_ID}"
+          --repo "${INPUT_REPO_PATH}"
+          --fail-on-risk "${INPUT_FAIL_ON_RISK}"
+          --sarif-out "${INPUT_SARIF_PATH}"
+        )
+        if [ -n "${INPUT_AUDIT_DATE}" ]; then
+          args+=(--audit-date "${INPUT_AUDIT_DATE}")
+        fi
+        if [ "${INPUT_FORCE_LLM}" = "true" ]; then
+          args+=(--force-llm)
+        fi
+        if [ -n "${INPUT_APPROVED_PROVIDERS}" ]; then
+          IFS=',' read -ra providers <<< "${INPUT_APPROVED_PROVIDERS}"
+          for p in "${providers[@]}"; do
+            trimmed="$(echo "${p}" | xargs)"
+            if [ -n "${trimmed}" ]; then
+              args+=(--approved-provider "${trimmed}")
+            fi
+          done
+        fi
+        if [ "${INPUT_GENERATE_ARTIFACTS}" = "true" ]; then
+          args+=(
+            --model-card-out "${INPUT_MODEL_CARD_PATH}"
+            --transparency-notice-out "${INPUT_TRANSPARENCY_PATH}"
+            --pr-comment-out "${INPUT_PR_COMMENT_PATH}"
+          )
+        fi
+
+        uv run python -m infrastructure.entrypoints.cli.audit "${args[@]}" > clausecheck-audit-report.json
+        exit_code=$?
+        set -e
+
+        {
+          echo "exit-code=${exit_code}"
+          echo "sarif-path=${INPUT_SARIF_PATH}"
+          echo "model-card-path=${INPUT_MODEL_CARD_PATH}"
+          echo "transparency-notice-path=${INPUT_TRANSPARENCY_PATH}"
+          echo "pr-comment-path=${INPUT_PR_COMMENT_PATH}"
+        } >> "${GITHUB_OUTPUT}"
