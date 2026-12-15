@@ -10,8 +10,15 @@ from uuid import UUID
 
 import pytest
 
-from domain.entities.audit import AuditLLMOutput, AuditReport
-from domain.entities.normative_chunk import EMBEDDING_DIMENSION, NormativeChunk
+from domain.entities.audit import AuditLLMOutput, AuditReport, CandidateFinding
+from domain.entities.audit_finding import RiskLevel
+from domain.entities.normative_chunk import (
+    EMBEDDING_DIMENSION,
+    GLOBAL_TENANT_ID,
+    HierarchyLevel,
+    NormativeChunk,
+    SourceType,
+)
 from domain.entities.prefilter import PrefilterSignal
 from domain.ports.compliance_auditor_llm import ComplianceAuditorLLM
 from infrastructure.entrypoints.cli.audit import run_audit_cli
@@ -316,3 +323,196 @@ async def test_cli_entrypoints_handle_observability_config_error_without_traceba
     audit_err = capsys.readouterr().err
     assert "Audit error:" in audit_err
     assert "bad observability config" in audit_err
+
+
+async def test_audit_cli_exports_artifacts_before_fail_closed_exit_code_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Writes SARIF/Model Card/Art.50/PR summary BEFORE returning exit 2 on triggered gate."""
+    ai_repo = tmp_path / "ai_repo"
+    ai_repo.mkdir()
+    (ai_repo / "bio.py").write_text("import deepface\n", encoding="utf-8")
+
+    chunk_id = UUID("11111111-2222-3333-4444-555555555555")
+    fake_secret = "AIza" + ("0" * 16)
+    chunk = NormativeChunk(
+        id=chunk_id,
+        tenant_id=GLOBAL_TENANT_ID,
+        source_type=SourceType.PUBLIC_LAW,
+        hierarchy_level=HierarchyLevel.EU_REGULATION,
+        norm_name="EU AI Act",
+        article_ref="Art. 6(2)",
+        valid_from=date(2024, 8, 1),
+        content="High-risk AI obligations apply to biometric identification.",
+        embedding=[0.1] * EMBEDDING_DIMENSION,
+    )
+
+    class _RepoWithChunk(_RecordingRepository):
+        async def hybrid_search(
+            self,
+            tenant_id: str,
+            query_text: str,
+            query_embedding: Sequence[float],
+            as_of_date: date,
+            limit: int = 10,
+        ) -> list[NormativeChunk]:
+            _ = (tenant_id, query_text, query_embedding, as_of_date, limit)
+            return [chunk]
+
+    class _HighRiskLLM:
+        async def audit_compliance(
+            self,
+            *,
+            tenant_id: str,
+            audit_date: date,
+            signals: Sequence[PrefilterSignal],
+            candidate_regulatory_tags: Sequence[str],
+            retrieved_chunks: Sequence[NormativeChunk],
+            guardrailed_payload: object,
+            correction_feedback: Sequence[str] = (),
+        ) -> AuditLLMOutput:
+            _ = (
+                tenant_id,
+                audit_date,
+                signals,
+                candidate_regulatory_tags,
+                retrieved_chunks,
+                guardrailed_payload,
+                correction_feedback,
+            )
+            return AuditLLMOutput(
+                findings=[
+                    CandidateFinding(
+                        risk_level=RiskLevel.HIGH,
+                        source_file="bio.py",
+                        line_number=1,
+                        evidence=f"import deepface # {fake_secret}",
+                        violated_clause_ref="Art. 6(2)",
+                        chunk_id=chunk_id,
+                        version_date=date(2024, 8, 1),
+                        explanation="High-risk biometric usage detected.",
+                        required_artifact="Conformity Assessment",
+                    )
+                ]
+            )
+
+    sarif_out = tmp_path / "artifacts" / "results.sarif"
+    mc_out = tmp_path / "artifacts" / "model-card.md"
+    art50_out = tmp_path / "artifacts" / "art50.md"
+    pr_out = tmp_path / "artifacts" / "pr-summary.md"
+
+    code = await run_audit_cli(
+        [
+            "--tenant-id",
+            "acme_corp",
+            "--repo",
+            str(ai_repo),
+            "--audit-date",
+            "2026-08-02",
+            "--sarif-out",
+            str(sarif_out),
+            "--model-card-out",
+            str(mc_out),
+            "--transparency-notice-out",
+            str(art50_out),
+            "--pr-comment-out",
+            str(pr_out),
+            "--fail-on-risk",
+            "HIGH",
+        ],
+        embedding_provider=_FakeEmbeddingProvider(),
+        repository=_RepoWithChunk(),
+        auditor_llm=_HighRiskLLM(),  # type: ignore[arg-type]
+    )
+    assert code == 2
+    report = AuditReport.model_validate_json(capsys.readouterr().out)
+    assert report.overall_risk_level == RiskLevel.HIGH
+
+    assert sarif_out.exists()
+    assert mc_out.exists()
+    assert art50_out.exists()
+    assert pr_out.exists()
+
+    sarif_data = json.loads(sarif_out.read_text(encoding="utf-8"))
+    assert sarif_data["version"] == "2.1.0"
+    assert len(sarif_data["runs"][0]["results"]) == 1
+    assert fake_secret not in sarif_out.read_text(encoding="utf-8")
+    assert fake_secret not in mc_out.read_text(encoding="utf-8")
+    assert pr_out.read_text(encoding="utf-8").startswith("<!-- clausecheck-compliance-summary -->")
+
+    # Control characters in output path fail cleanly with exit 1
+    bad_path_code = await run_audit_cli(
+        [
+            "--tenant-id",
+            "acme_corp",
+            "--repo",
+            str(ai_repo),
+            "--sarif-out",
+            "bad\x00.sarif",
+        ],
+        embedding_provider=_FakeEmbeddingProvider(),
+        repository=_RepoWithChunk(),
+        auditor_llm=_HighRiskLLM(),  # type: ignore[arg-type]
+    )
+    assert bad_path_code == 1
+    assert "Audit error:" in capsys.readouterr().err
+
+
+async def test_audit_cli_handles_oserror_on_artifact_write_cleanly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """OSError while writing CLI artifacts returns exit 1 with scrubbed stderr (no traceback)."""
+    clean_repo = tmp_path / "clean_repo"
+    clean_repo.mkdir()
+    (clean_repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    fake_secret = "AIza" + ("0" * 16)
+
+    def _fail_write(
+        self: Path,
+        data: str,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> int:
+        _ = (self, data, encoding, errors, newline)
+        raise PermissionError(f"disk full token={fake_secret}")
+
+    monkeypatch.setattr(Path, "write_text", _fail_write)
+
+    class _NoopLLM:
+        async def audit_compliance(
+            self,
+            *,
+            tenant_id: str,
+            audit_date: date,
+            signals: Sequence[PrefilterSignal],
+            candidate_regulatory_tags: Sequence[str],
+            retrieved_chunks: Sequence[NormativeChunk],
+            guardrailed_payload: object,
+            correction_feedback: Sequence[str] = (),
+        ) -> AuditLLMOutput:
+            raise AssertionError("Short-circuit should avoid LLM.")
+
+    code = await run_audit_cli(
+        [
+            "--tenant-id",
+            "acme_corp",
+            "--repo",
+            str(clean_repo),
+            "--sarif-out",
+            str(tmp_path / "out" / "results.sarif"),
+        ],
+        embedding_provider=_FakeEmbeddingProvider(),
+        repository=_RecordingRepository(),
+        auditor_llm=_NoopLLM(),  # type: ignore[arg-type]
+    )
+    assert code == 1
+    captured = capsys.readouterr()
+    assert "Audit error:" in captured.err
+    assert "Traceback" not in captured.err
+    assert fake_secret not in captured.err
+    assert "[REDACTED]" in captured.err
