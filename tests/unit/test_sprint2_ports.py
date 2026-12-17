@@ -8,7 +8,12 @@ from datetime import date
 from domain.entities.legal_document import ParsedClauseDraft, ParsedLegalDocument
 from domain.entities.normative_chunk import EMBEDDING_DIMENSION, HierarchyLevel, SourceType
 from domain.entities.prefilter import RepositoryScanSnapshot
-from domain.ports import EmbeddingProvider, LegalDocumentParser, RepositoryScanner
+from domain.ports import (
+    EmbeddingProvider,
+    LegalDocumentParser,
+    RepositoryScanner,
+    SourceExcerptExtractor,
+)
 
 
 class _StubEmbeddingProvider:
@@ -61,3 +66,24 @@ async def test_sprint2_runtime_checkable_ports() -> None:
     assert len(docs) == 1
     snapshot = await scanner.scan("repo")
     assert snapshot.scanned_python_files == 0
+    assert not isinstance(scanner, SourceExcerptExtractor)
+
+
+class _StubSourceExcerptExtractor:
+    async def extract_fallback_excerpts(
+        self,
+        repository_path: str,
+        *,
+        max_files: int = 15,
+        max_chars_per_file: int = 4_000,
+        max_total_chars: int = 12_000,
+    ) -> list[tuple[str, str]]:
+        return [(f"{repository_path}/app.py", "x = 1"[:max_chars_per_file])][:max_files]
+
+
+async def test_source_excerpt_extractor_runtime_checkable_port() -> None:
+    """Verify runtime_checkable conformance for SourceExcerptExtractor."""
+    extractor = _StubSourceExcerptExtractor()
+    assert isinstance(extractor, SourceExcerptExtractor)
+    excerpts = await extractor.extract_fallback_excerpts("demo_repo")
+    assert excerpts == [("demo_repo/app.py", "x = 1")]

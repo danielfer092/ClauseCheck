@@ -6,7 +6,11 @@ from domain.ports.compliance_auditor_llm import ComplianceAuditorLLM
 from domain.ports.embedding_provider import EmbeddingProvider
 from domain.ports.legal_document_parser import LegalDocumentParser
 from domain.ports.normative_repository import NormativeRepository
-from domain.ports.repository_scanner import InlineArtifactScanner, RepositoryScanner
+from domain.ports.repository_scanner import (
+    InlineArtifactScanner,
+    RepositoryScanner,
+    SourceExcerptExtractor,
+)
 from domain.ports.telemetry import (
     AlertPriority,
     AttributePrimitive,
@@ -39,6 +43,7 @@ __all__ = [
     "ScrubberChannel",
     "SecurityAuditEvent",
     "SecurityEventType",
+    "SourceExcerptExtractor",
     "TelemetryPort",
     "TelemetrySpanHandle",
     "TelemetrySurface",

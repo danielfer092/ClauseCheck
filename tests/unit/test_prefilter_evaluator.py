@@ -10,6 +10,7 @@ from domain.entities.prefilter import (
     DynamicImportCall,
     EnvKeyEntry,
     ExtractedImport,
+    HttpEndpointCall,
     RepositoryScanSnapshot,
     ScanWarning,
     ScanWarningCode,
@@ -18,7 +19,10 @@ from domain.entities.prefilter import (
     SignalSource,
     UntrustedContext,
 )
-from domain.services.prefilter_evaluator import evaluate_prefilter_snapshot
+from domain.services.prefilter_evaluator import (
+    evaluate_prefilter_snapshot,
+    match_http_ai_endpoint,
+)
 
 
 def test_clean_utility_repository_short_circuits_at_zero_cost() -> None:
@@ -247,3 +251,152 @@ def test_evaluator_classifies_all_sdk_call_symbols_without_direct_imports(
             s.category == SignalCategory.SHADOW_AI and s.provider_name == expected_provider
             for s in assessment.signals
         )
+
+
+@pytest.mark.parametrize(
+    "warning_code",
+    [
+        ScanWarningCode.DECODE_ERROR,
+        ScanWarningCode.FILE_TOO_LARGE,
+        ScanWarningCode.SYNTAX_ERROR,
+        ScanWarningCode.SYMLINK_OUTSIDE_ROOT,
+        ScanWarningCode.MALFORMED_MANIFEST,
+        ScanWarningCode.UNSAFE_YAML,
+        ScanWarningCode.EXCLUDED_DIR_WITH_CODE,
+    ],
+)
+def test_incomplete_coverage_warnings_force_human_review_even_with_empty_signals(
+    warning_code: ScanWarningCode,
+) -> None:
+    """Fail-closed: any coverage-impairing warning sets needs_human_review=True with signals==[]."""
+    snapshot = RepositoryScanSnapshot(
+        repository_root_name="incomplete-repo",
+        scanned_python_files=1,
+        warnings=[
+            ScanWarning(
+                code=warning_code,
+                source_file="hidden_or_corrupt.py",
+                message=f"Simulated {warning_code.value}",
+            ),
+            ScanWarning(
+                code=warning_code,
+                source_file="second_file.py",
+                message=f"Duplicate {warning_code.value}",
+            ),
+        ],
+    )
+    assessment = evaluate_prefilter_snapshot(snapshot)
+    assert assessment.signals == []
+    assert assessment.requires_llm_audit is False
+    assert assessment.needs_human_review is True
+    assert len(assessment.escalation_reasons) == 1
+    if warning_code in {ScanWarningCode.MALFORMED_MANIFEST, ScanWarningCode.UNSAFE_YAML}:
+        assert "manifest" in assessment.escalation_reasons[0].lower()
+
+
+def test_http_endpoint_catalog_matching_and_shadow_ai_classification() -> None:
+    """Classify curated LLM and biometric HTTP endpoints and honor approved_providers."""
+    assert match_http_ai_endpoint("api.openai.com", "/v1/chat/completions") == (
+        "openai",
+        SignalCategory.GENAI_LLM,
+    )
+    assert match_http_ai_endpoint("my-res.openai.azure.com", "/openai/deployments/gpt4") == (
+        "azure_openai",
+        SignalCategory.GENAI_LLM,
+    )
+    assert match_http_ai_endpoint("rekognition.eu-west-1.amazonaws.com", "/") == (
+        "aws_rekognition",
+        SignalCategory.BIOMETRICS,
+    )
+    assert match_http_ai_endpoint("face-res.cognitiveservices.azure.com", "/face/v1.0/detect") == (
+        "azure_face",
+        SignalCategory.BIOMETRICS,
+    )
+    assert match_http_ai_endpoint("api.example.com", "/v1/health") is None
+
+    snapshot = RepositoryScanSnapshot(
+        repository_root_name="http-shadow",
+        scanned_python_files=1,
+        http_endpoints=[
+            HttpEndpointCall(
+                source_file="client.py",
+                line_number=10,
+                client_library="httpx",
+                host="api.openai.com",
+                sanitized_url="https://api.openai.com/v1/chat/completions",
+            ),
+            HttpEndpointCall(
+                source_file="client.py",
+                line_number=20,
+                client_library="requests",
+                host="api.anthropic.com",
+                sanitized_url="https://api.anthropic.com/v1/messages",
+            ),
+        ],
+        manifest_intent=AiManifestIntent(
+            intended_purpose="Approved Anthropic assistant with human review.",
+            approved_providers=["anthropic"],
+        ),
+    )
+    assessment = evaluate_prefilter_snapshot(snapshot)
+    assert assessment.requires_llm_audit is True
+    assert any(
+        s.category == SignalCategory.GENAI_LLM
+        and s.source == SignalSource.HTTP_ENDPOINT
+        and s.provider_name == "anthropic"
+        for s in assessment.signals
+    )
+    shadow = [s for s in assessment.signals if s.category == SignalCategory.SHADOW_AI]
+    assert len(shadow) == 1
+    assert shadow[0].provider_name == "openai"
+    assert shadow[0].source == SignalSource.HTTP_ENDPOINT
+    assert "https://api.openai.com/v1/chat/completions" in shadow[0].evidence
+
+
+def test_package_json_dependencies_classify_scoped_npm_ai_and_biometric_sdks() -> None:
+    """Detect known JS/TS AI and biometric packages from package.json without PEP 503 mangling."""
+    snapshot = RepositoryScanSnapshot(
+        repository_root_name="polyglot-frontend",
+        scanned_python_files=0,
+        dependencies=[
+            DependencyEntry(
+                source_file="frontend/package.json",
+                package_name="@anthropic-ai/sdk",
+                source=SignalSource.PACKAGE_JSON,
+            ),
+            DependencyEntry(
+                source_file="frontend/package.json",
+                package_name="face-api.js",
+                source=SignalSource.PACKAGE_JSON,
+            ),
+            DependencyEntry(
+                source_file="frontend/package.json",
+                package_name="@tensorflow/tfjs",
+                source=SignalSource.PACKAGE_JSON,
+            ),
+            DependencyEntry(
+                source_file="frontend/package.json",
+                package_name="react",
+                source=SignalSource.PACKAGE_JSON,
+            ),
+        ],
+        manifest_intent=AiManifestIntent(
+            intended_purpose="Frontend AI assistant with facial verification.",
+        ),
+    )
+    assessment = evaluate_prefilter_snapshot(snapshot)
+    assert assessment.requires_llm_audit is True
+    assert any(
+        s.category == SignalCategory.SHADOW_AI
+        and s.source == SignalSource.PACKAGE_JSON
+        and s.provider_name == "anthropic"
+        for s in assessment.signals
+    )
+    assert any(
+        s.category == SignalCategory.BIOMETRICS and s.source == SignalSource.PACKAGE_JSON
+        for s in assessment.signals
+    )
+    assert any(
+        s.category == SignalCategory.ML_SCORING and s.source == SignalSource.PACKAGE_JSON
+        for s in assessment.signals
+    )

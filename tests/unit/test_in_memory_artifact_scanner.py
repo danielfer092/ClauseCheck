@@ -138,3 +138,118 @@ async def test_in_memory_scanner_defends_against_ast_dos_exceptions(
     assert len(snapshot.warnings) == 1
     assert snapshot.warnings[0].code == ScanWarningCode.SYNTAX_ERROR
     assert snapshot.warnings[0].source_file == "deep.py"
+
+
+async def test_in_memory_scanner_monorepo_r_package_json_and_http_endpoints_parity() -> None:
+    """Ensure InMemoryArtifactScanner matches LocalRepositoryScanner on monorepo, -r, npm, HTTP."""
+    from domain.entities.prefilter import SignalSource
+
+    scanner = InMemoryArtifactScanner()
+    payload = InlineRepositoryPayload(
+        repository_name="polyglot-monorepo",
+        files=[
+            InlineFileArtifact(
+                path="services/hr/pyproject.toml",
+                content='[project]\nname = "hr"\ndependencies = ["scikit-learn>=1.5"]\n',
+            ),
+            InlineFileArtifact(
+                path="services/hr/ai-manifest.yaml",
+                content="intended_purpose: HR candidate ranking\napproved_providers: [gemini]\n",
+            ),
+            InlineFileArtifact(
+                path="requirements.txt",
+                content="-r reqs/ai.txt\n-r ../escape.txt\n-r .env\n",
+            ),
+            InlineFileArtifact(
+                path="reqs/ai.txt",
+                content="anthropic>=0.40\n",
+            ),
+            InlineFileArtifact(
+                path="frontend/package.json",
+                content='{"dependencies":{"@anthropic-ai/sdk":"^0.30.0","face-api.js":"0.22.2"}}',
+            ),
+            InlineFileArtifact(
+                path="node_modules/ignored/package.json",
+                content='{"dependencies":{"openai":"^4.0.0"}}',
+            ),
+            InlineFileArtifact(
+                path="services/hr/client.py",
+                content=(
+                    "import httpx\n"
+                    "f1 = f2\n"
+                    "f2 = f3\n"
+                    "f3 = f4\n"
+                    "f4 = __import__\n"
+                    'f1("openai")\n'
+                    'httpx.post("https://api.openai.com/v1/chat/completions?api-key=secret")\n'
+                ),
+            ),
+        ],
+    )
+    snapshot = await scanner.scan_inline(payload)
+    dep_pairs = {(d.package_name, d.source) for d in snapshot.dependencies}
+    assert ("scikit-learn", SignalSource.PYPROJECT_TOML) in dep_pairs
+    assert ("anthropic", SignalSource.REQUIREMENTS_TXT) in dep_pairs
+    assert ("@anthropic-ai/sdk", SignalSource.PACKAGE_JSON) in dep_pairs
+    assert ("face-api.js", SignalSource.PACKAGE_JSON) in dep_pairs
+    assert ("openai", SignalSource.PACKAGE_JSON) not in dep_pairs
+    assert any(d.target_arg == "openai" for d in snapshot.dynamic_imports)
+    assert [ep.sanitized_url for ep in snapshot.http_endpoints] == [
+        "https://api.openai.com/v1/chat/completions"
+    ]
+    assert snapshot.manifest_intent is not None
+    assert snapshot.manifest_intent.intended_purpose == "HR candidate ranking"
+    assert any(w.code == ScanWarningCode.MALFORMED_MANIFEST for w in snapshot.warnings)
+
+
+async def test_in_memory_scanner_directory_pruning_parity_and_invalid_urls() -> None:
+    """Match LocalRepositoryScanner on build/, pyvenv.cfg, non-venv env/, and bad URLs."""
+    scanner = InMemoryArtifactScanner()
+    payload = InlineRepositoryPayload(
+        repository_name="parity-inline",
+        files=[
+            InlineFileArtifact(path="build/hidden.py", content="import openai\n"),
+            InlineFileArtifact(path="build/nested/more.py", content="import anthropic\n"),
+            InlineFileArtifact(path="env/pyvenv.cfg", content="home = /usr/bin\n"),
+            InlineFileArtifact(path="env/pkg.py", content="import cohere\n"),
+            InlineFileArtifact(path="pkg/env/__init__.py", content=""),
+            InlineFileArtifact(path="pkg/env/hidden.py", content="import anthropic\n"),
+            InlineFileArtifact(
+                path="src/urls.py",
+                content=(
+                    "import httpx\n"
+                    'httpx.get("https://[::1")\n'
+                    'httpx.get("http://localhost:99999/health")\n'
+                    'httpx.post("https://api.openai.com/v1/chat/completions")\n'
+                ),
+            ),
+        ],
+    )
+
+    snapshot = await scanner.scan_inline(payload)
+
+    assert snapshot.scanned_python_files == 3
+    imported_modules = {imp.module_name for imp in snapshot.imports}
+    assert "anthropic" in imported_modules
+    assert "cohere" not in imported_modules
+    assert "openai" not in imported_modules
+    build_warnings = [
+        w for w in snapshot.warnings if w.code == ScanWarningCode.EXCLUDED_DIR_WITH_CODE
+    ]
+    assert len(build_warnings) == 1
+    assert build_warnings[0].source_file == "build"
+    assert [ep.sanitized_url for ep in snapshot.http_endpoints] == [
+        "https://api.openai.com/v1/chat/completions"
+    ]
+
+    non_venv_payload = InlineRepositoryPayload(
+        repository_name="non-venv-env",
+        files=[
+            InlineFileArtifact(path="env/__init__.py", content=""),
+            InlineFileArtifact(path="env/hidden.py", content="import openai\n"),
+        ],
+    )
+    non_venv_snap = await scanner.scan_inline(non_venv_payload)
+    assert non_venv_snap.scanned_python_files == 2
+    assert [imp.module_name for imp in non_venv_snap.imports] == ["openai"]
+    assert non_venv_snap.warnings == []

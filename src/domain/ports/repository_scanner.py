@@ -24,3 +24,19 @@ class InlineArtifactScanner(Protocol):
     async def scan_inline(self, payload: InlineRepositoryPayload) -> RepositoryScanSnapshot:
         """Analyze inline Python AST, manifests, and env templates without filesystem access."""
         ...
+
+
+@runtime_checkable
+class SourceExcerptExtractor(Protocol):
+    """Asynchronous bounded local source excerpt reader for --force-llm fallback audits."""
+
+    async def extract_fallback_excerpts(
+        self,
+        repository_path: str,
+        *,
+        max_files: int = 15,
+        max_chars_per_file: int = 4_000,
+        max_total_chars: int = 12_000,
+    ) -> list[tuple[str, str]]:
+        """Extract prioritized, bounded, secret-free source excerpts for LLM inspection."""
+        ...

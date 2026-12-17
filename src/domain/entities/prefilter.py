@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class SignalCategory(StrEnum):
@@ -24,7 +25,9 @@ class SignalSource(StrEnum):
     PYTHON_AST = "PYTHON_AST"
     PYPROJECT_TOML = "PYPROJECT_TOML"
     REQUIREMENTS_TXT = "REQUIREMENTS_TXT"
+    PACKAGE_JSON = "PACKAGE_JSON"
     ENV_TEMPLATE = "ENV_TEMPLATE"
+    HTTP_ENDPOINT = "HTTP_ENDPOINT"
 
 
 class ScanWarningCode(StrEnum):
@@ -36,6 +39,7 @@ class ScanWarningCode(StrEnum):
     DECODE_ERROR = "DECODE_ERROR"
     MALFORMED_MANIFEST = "MALFORMED_MANIFEST"
     UNSAFE_YAML = "UNSAFE_YAML"
+    EXCLUDED_DIR_WITH_CODE = "EXCLUDED_DIR_WITH_CODE"
 
 
 class ExtractedImport(BaseModel):
@@ -90,6 +94,40 @@ class EnvKeyEntry(BaseModel):
     source_file: str
     line_number: int = Field(ge=1)
     key_name: str
+
+
+class HttpEndpointCall(BaseModel):
+    """Sanitized external HTTP endpoint invocation detected via static AST inspection."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    source_file: str
+    line_number: int = Field(ge=1)
+    client_library: str
+    host: str
+    sanitized_url: str
+
+    @field_validator("host", mode="before")
+    @classmethod
+    def _normalize_host(cls, value: object) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("host must be a non-empty string.")
+        return value.strip().lower()
+
+    @field_validator("sanitized_url", mode="before")
+    @classmethod
+    def _strip_url_secrets(cls, value: object) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("sanitized_url must be a non-empty string.")
+        parts = urlsplit(value.strip())
+        scheme = parts.scheme.lower()
+        if scheme not in {"http", "https"} or not parts.hostname:
+            raise ValueError("sanitized_url must be an http/https URL with a valid host.")
+        netloc = parts.hostname.lower()
+        if parts.port is not None:
+            netloc = f"{netloc}:{parts.port}"
+        path = parts.path or "/"
+        return urlunsplit((scheme, netloc, path, "", ""))
 
 
 class ScanWarning(BaseModel):
@@ -149,6 +187,7 @@ class RepositoryScanSnapshot(BaseModel):
     sdk_calls: list[SdkCallPattern] = Field(default_factory=list)
     dependencies: list[DependencyEntry] = Field(default_factory=list)
     env_keys: list[EnvKeyEntry] = Field(default_factory=list)
+    http_endpoints: list[HttpEndpointCall] = Field(default_factory=list)
     manifest_intent: AiManifestIntent | None = None
     warnings: list[ScanWarning] = Field(default_factory=list)
     untrusted_context: UntrustedContext = Field(default_factory=UntrustedContext)

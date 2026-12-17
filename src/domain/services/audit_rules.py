@@ -14,7 +14,7 @@ from domain.entities.audit import (
 )
 from domain.entities.audit_finding import AuditFinding, RiskLevel
 from domain.entities.normative_chunk import NormativeChunk, SourceType
-from domain.entities.prefilter import PrefilterAssessment, SignalCategory
+from domain.entities.prefilter import PrefilterAssessment, PrefilterSignal, SignalCategory
 from domain.exceptions import (
     InvalidAuditFindingError,
     InvalidQueryError,
@@ -51,6 +51,34 @@ _RISK_ORDER: Final[dict[RiskLevel, int]] = {
     RiskLevel.UNACCEPTABLE: 3,
 }
 
+_SIGNAL_CATEGORY_PRIORITY: Final[dict[SignalCategory, int]] = {
+    SignalCategory.SHADOW_AI: 0,
+    SignalCategory.BIOMETRICS: 1,
+    SignalCategory.DYNAMIC_IMPORT: 2,
+    SignalCategory.COMPUTER_VISION: 3,
+    SignalCategory.ML_SCORING: 4,
+    SignalCategory.GENAI_LLM: 5,
+}
+
+_TAG_PRIORITY: Final[dict[str, int]] = {
+    "internal_shadow_ai": 0,
+    "eu_ai_act_prohibited_biometrics": 1,
+    "gdpr_biometric_art_9": 2,
+    "dynamic_import_obfuscation": 3,
+    "eu_ai_act_annex_iii": 4,
+    "gdpr_automated_decision": 5,
+    "eu_ai_act_transparency": 6,
+    "internal_genai_usage": 7,
+}
+
+
+def _signal_query_text(signal: PrefilterSignal) -> str:
+    base_seed = _CATEGORY_QUERY_SEEDS.get(signal.category, signal.category.value)
+    parts = [signal.category.value.lower(), base_seed, signal.evidence]
+    if signal.provider_name:
+        parts.append(signal.provider_name)
+    return " ".join(parts)
+
 
 def build_retrieval_queries(
     assessment: PrefilterAssessment,
@@ -58,7 +86,7 @@ def build_retrieval_queries(
     max_queries: int = 5,
     force_llm_audit: bool = False,
 ) -> list[str]:
-    """Derive deterministic bounded search queries solely from trusted PrefilterSignals & tags."""
+    """Derive risk-prioritized, diverse search queries solely from trusted signals & tags."""
     if isinstance(max_queries, bool) or max_queries < 1:
         raise InvalidQueryError("max_queries must be an integer >= 1.")
 
@@ -71,16 +99,40 @@ def build_retrieval_queries(
             seen.add(cleaned)
             queries.append(cleaned)
 
-    for signal in assessment.signals:
-        base_seed = _CATEGORY_QUERY_SEEDS.get(signal.category, signal.category.value)
-        parts = [signal.category.value.lower(), base_seed, signal.evidence]
-        if signal.provider_name:
-            parts.append(signal.provider_name)
-        _add(" ".join(parts))
+    sorted_signals = sorted(
+        assessment.signals,
+        key=lambda sig: (
+            _SIGNAL_CATEGORY_PRIORITY.get(sig.category, 99),
+            sig.source_file,
+            sig.line_number or 0,
+            sig.provider_name or "",
+            sig.evidence,
+        ),
+    )
+
+    seen_buckets: set[tuple[SignalCategory, str | None]] = set()
+    deferred_signals: list[PrefilterSignal] = []
+
+    for signal in sorted_signals:
+        bucket = (signal.category, signal.provider_name)
+        if bucket not in seen_buckets:
+            seen_buckets.add(bucket)
+            _add(_signal_query_text(signal))
+            if len(queries) >= max_queries:
+                return queries
+        else:
+            deferred_signals.append(signal)
+
+    for signal in deferred_signals:
+        _add(_signal_query_text(signal))
         if len(queries) >= max_queries:
             return queries
 
-    for tag in assessment.candidate_regulatory_tags:
+    sorted_tags = sorted(
+        assessment.candidate_regulatory_tags,
+        key=lambda tag: (_TAG_PRIORITY.get(tag, 99), tag),
+    )
+    for tag in sorted_tags:
         _add(_TAG_QUERY_SEEDS.get(tag, tag.replace("_", " ")))
         if len(queries) >= max_queries:
             return queries

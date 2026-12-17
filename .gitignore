@@ -26,3 +26,6 @@ build/
 # Local generated artifacts & runtime audit logs
 .local/
 logs/
+
+# CodeGraph local index
+.codegraph/
