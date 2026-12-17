@@ -281,3 +281,103 @@ def test_compute_overall_risk_level_selects_highest_severity() -> None:
         AuditFinding(risk_level=RiskLevel.HIGH, **base),
     ]
     assert compute_overall_risk_level(findings) == RiskLevel.UNACCEPTABLE
+
+
+def test_build_retrieval_queries_prevents_alphabetical_starvation_by_risk_and_diversity() -> None:
+    """High-risk late-alphabetical signals are never starved out of max_queries=5."""
+    early_signals = [
+        PrefilterSignal(
+            category=SignalCategory.GENAI_LLM if idx % 2 == 0 else SignalCategory.ML_SCORING,
+            source=SignalSource.PYTHON_AST,
+            source_file=f"aa_{idx:02d}.py",
+            line_number=1,
+            evidence="import langchain_google_genai" if idx % 2 == 0 else "import sklearn",
+            provider_name="gemini" if idx % 2 == 0 else None,
+            regulatory_tags=(
+                ["eu_ai_act_transparency"] if idx % 2 == 0 else ["eu_ai_act_annex_iii"]
+            ),
+        )
+        for idx in range(1, 9)
+    ]
+    late_high_risk = [
+        PrefilterSignal(
+            category=SignalCategory.BIOMETRICS,
+            source=SignalSource.PYTHON_AST,
+            source_file="zz_bio.py",
+            line_number=3,
+            evidence="import face_recognition",
+            regulatory_tags=["eu_ai_act_prohibited_biometrics", "gdpr_biometric_art_9"],
+        ),
+        PrefilterSignal(
+            category=SignalCategory.SHADOW_AI,
+            source=SignalSource.PYTHON_AST,
+            source_file="zz_shadow.py",
+            line_number=5,
+            evidence="Unapproved AI provider SDK import: import openai",
+            provider_name="openai",
+            regulatory_tags=["internal_shadow_ai"],
+        ),
+        PrefilterSignal(
+            category=SignalCategory.DYNAMIC_IMPORT,
+            source=SignalSource.PYTHON_AST,
+            source_file="zz_dyn.py",
+            line_number=7,
+            evidence="exec(...)",
+            regulatory_tags=["dynamic_import_obfuscation"],
+        ),
+    ]
+    assessment = PrefilterAssessment(
+        repository_root_name="starvation-repo",
+        scanned_python_files=11,
+        signals=early_signals + late_high_risk,
+        requires_llm_audit=True,
+        needs_human_review=True,
+        candidate_regulatory_tags=[
+            "eu_ai_act_transparency",
+            "eu_ai_act_annex_iii",
+            "eu_ai_act_prohibited_biometrics",
+            "gdpr_biometric_art_9",
+            "internal_shadow_ai",
+            "dynamic_import_obfuscation",
+        ],
+    )
+
+    queries = build_retrieval_queries(assessment, max_queries=5)
+    assert len(queries) == 5
+    joined = "\n".join(queries).lower()
+    assert "shadow_ai" in joined
+    assert "biometrics" in joined
+    assert "dynamic_import" in joined
+    assert queries[0].startswith("shadow_ai")
+    assert queries[1].startswith("biometrics")
+    assert queries[2].startswith("dynamic_import")
+
+
+def test_build_retrieval_queries_prioritizes_tags_when_slots_remain() -> None:
+    """Remaining slots after diverse signals are filled with priority-ordered tags."""
+    assessment = PrefilterAssessment(
+        repository_root_name="tags-repo",
+        scanned_python_files=1,
+        signals=[
+            PrefilterSignal(
+                category=SignalCategory.GENAI_LLM,
+                source=SignalSource.PYTHON_AST,
+                source_file="app.py",
+                line_number=1,
+                evidence="import google.genai",
+                provider_name="gemini",
+                regulatory_tags=["eu_ai_act_transparency"],
+            )
+        ],
+        requires_llm_audit=True,
+        needs_human_review=False,
+        candidate_regulatory_tags=[
+            "internal_genai_usage",
+            "internal_shadow_ai",
+            "eu_ai_act_prohibited_biometrics",
+        ],
+    )
+    queries = build_retrieval_queries(assessment, max_queries=4)
+    assert len(queries) == 4
+    assert "POL-AI-001" in queries[1]
+    assert "Art. 5" in queries[2]

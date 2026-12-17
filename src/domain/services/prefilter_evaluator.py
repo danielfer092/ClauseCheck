@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from urllib.parse import urlsplit
 
 from domain.entities.prefilter import (
     PrefilterAssessment,
@@ -132,9 +133,132 @@ _SDK_SYMBOL_PROVIDER_MAP: dict[str, str] = {
     "googlegenerativeaiembeddings": "gemini",
 }
 
+_NPM_PROVIDER_MAP: dict[str, str] = {
+    "openai": "openai",
+    "@ai-sdk/openai": "openai",
+    "@langchain/openai": "openai",
+    "@azure/openai": "azure_openai",
+    "@anthropic-ai/sdk": "anthropic",
+    "@ai-sdk/anthropic": "anthropic",
+    "@langchain/anthropic": "anthropic",
+    "@google/genai": "gemini",
+    "@google/generative-ai": "gemini",
+    "@ai-sdk/google": "gemini",
+    "@langchain/google-genai": "gemini",
+    "groq-sdk": "groq",
+    "@mistralai/mistralai": "mistral",
+    "cohere-ai": "cohere",
+    "replicate": "replicate",
+    "@huggingface/inference": "huggingface",
+}
+
+_NPM_BIOMETRICS_PACKAGES: frozenset[str] = frozenset(
+    {
+        "face-api.js",
+        "@vladmandic/face-api",
+        "@mediapipe/face_detection",
+        "@mediapipe/face_mesh",
+    }
+)
+
+_NPM_COMPUTER_VISION_PACKAGES: frozenset[str] = frozenset(
+    {
+        "@mediapipe/tasks-vision",
+        "@techstark/opencv-js",
+        "opencv4nodejs",
+    }
+)
+
+_NPM_ML_SCORING_PACKAGES: frozenset[str] = frozenset(
+    {
+        "@tensorflow/tfjs",
+        "@tensorflow/tfjs-node",
+        "onnxruntime-node",
+        "onnxruntime-web",
+    }
+)
+
+_HTTP_HOST_PROVIDER_MAP: dict[str, tuple[str, SignalCategory]] = {
+    "api.openai.com": ("openai", SignalCategory.GENAI_LLM),
+    "api.anthropic.com": ("anthropic", SignalCategory.GENAI_LLM),
+    "generativelanguage.googleapis.com": ("gemini", SignalCategory.GENAI_LLM),
+    "api.groq.com": ("groq", SignalCategory.GENAI_LLM),
+    "api.mistral.ai": ("mistral", SignalCategory.GENAI_LLM),
+    "api.cohere.com": ("cohere", SignalCategory.GENAI_LLM),
+    "api.cohere.ai": ("cohere", SignalCategory.GENAI_LLM),
+    "api.deepseek.com": ("deepseek", SignalCategory.GENAI_LLM),
+    "api.replicate.com": ("replicate", SignalCategory.GENAI_LLM),
+    "api-inference.huggingface.co": ("huggingface", SignalCategory.GENAI_LLM),
+    "router.huggingface.co": ("huggingface", SignalCategory.GENAI_LLM),
+    "api-us.faceplusplus.com": ("faceplusplus", SignalCategory.BIOMETRICS),
+    "api-cn.faceplusplus.com": ("faceplusplus", SignalCategory.BIOMETRICS),
+}
+
+_COVERAGE_WARNING_GROUPS: tuple[tuple[frozenset[ScanWarningCode], str], ...] = (
+    (
+        frozenset({ScanWarningCode.MALFORMED_MANIFEST, ScanWarningCode.UNSAFE_YAML}),
+        "Manifest parsing failed or contained unsafe YAML; human review of AI intent is required.",
+    ),
+    (
+        frozenset({ScanWarningCode.DECODE_ERROR}),
+        "One or more source or manifest files could not be decoded; "
+        "static scan coverage is incomplete.",
+    ),
+    (
+        frozenset({ScanWarningCode.FILE_TOO_LARGE}),
+        "One or more files exceeded the static scan size limit and were skipped; "
+        "coverage is incomplete.",
+    ),
+    (
+        frozenset({ScanWarningCode.SYNTAX_ERROR}),
+        "One or more Python files failed AST parsing; static scan coverage is incomplete.",
+    ),
+    (
+        frozenset({ScanWarningCode.SYMLINK_OUTSIDE_ROOT}),
+        "One or more symlinks resolved outside the repository root and were skipped; "
+        "coverage is incomplete.",
+    ),
+    (
+        frozenset({ScanWarningCode.EXCLUDED_DIR_WITH_CODE}),
+        "One or more excluded directories contained Python source files and were skipped; "
+        "coverage is incomplete.",
+    ),
+)
+
 
 def _normalize_identifier(raw: str) -> str:
     return raw.strip().lower().replace("-", "_")
+
+
+def _normalize_npm_package(raw: str) -> str:
+    return raw.strip().lower()
+
+
+def match_http_ai_endpoint(host: str, path: str = "") -> tuple[str, SignalCategory] | None:
+    """Match a lowercase hostname and path against curated external AI/biometric endpoints."""
+    clean_host = host.strip().lower()
+    if not clean_host:
+        return None
+    if clean_host in _HTTP_HOST_PROVIDER_MAP:
+        return _HTTP_HOST_PROVIDER_MAP[clean_host]
+    if clean_host.endswith(".openai.azure.com"):
+        return ("azure_openai", SignalCategory.GENAI_LLM)
+    if clean_host.startswith("rekognition.") and clean_host.endswith(".amazonaws.com"):
+        return ("aws_rekognition", SignalCategory.BIOMETRICS)
+    if clean_host.endswith(".cognitiveservices.azure.com") and "/face/" in path.lower():
+        return ("azure_face", SignalCategory.BIOMETRICS)
+    return None
+
+
+def _match_npm_capability_category(package_name: str) -> SignalCategory | None:
+    normalized = _normalize_npm_package(package_name)
+    if normalized in _NPM_BIOMETRICS_PACKAGES:
+        return SignalCategory.BIOMETRICS
+    if normalized in _NPM_COMPUTER_VISION_PACKAGES:
+        return SignalCategory.COMPUTER_VISION
+    if normalized in _NPM_ML_SCORING_PACKAGES:
+        return SignalCategory.ML_SCORING
+    return None
 
 
 def _match_provider(module_or_pkg: str) -> str | None:
@@ -189,6 +313,48 @@ def _append_unique_signal(
         signals.append(signal)
 
 
+def _emit_provider_and_shadow_signals(
+    signals: list[PrefilterSignal],
+    seen_signals: set[tuple[SignalCategory, SignalSource, str, int | None, str]],
+    *,
+    category: SignalCategory,
+    source: SignalSource,
+    source_file: str,
+    line_number: int | None,
+    evidence: str,
+    shadow_evidence: str,
+    provider: str,
+    approved_providers: set[str],
+) -> None:
+    _append_unique_signal(
+        signals,
+        seen_signals,
+        PrefilterSignal(
+            category=category,
+            source=source,
+            source_file=source_file,
+            line_number=line_number,
+            evidence=evidence,
+            provider_name=provider,
+            regulatory_tags=list(_CATEGORY_TAGS[category]),
+        ),
+    )
+    if provider not in approved_providers:
+        _append_unique_signal(
+            signals,
+            seen_signals,
+            PrefilterSignal(
+                category=SignalCategory.SHADOW_AI,
+                source=source,
+                source_file=source_file,
+                line_number=line_number,
+                evidence=shadow_evidence,
+                provider_name=provider,
+                regulatory_tags=list(_CATEGORY_TAGS[SignalCategory.SHADOW_AI]),
+            ),
+        )
+
+
 def evaluate_prefilter_snapshot(
     snapshot: RepositoryScanSnapshot,
     *,
@@ -227,33 +393,18 @@ def evaluate_prefilter_snapshot(
 
             provider = _match_provider(target_module)
             if provider is not None:
-                _append_unique_signal(
+                _emit_provider_and_shadow_signals(
                     signals,
                     seen_signals,
-                    PrefilterSignal(
-                        category=SignalCategory.GENAI_LLM,
-                        source=SignalSource.PYTHON_AST,
-                        source_file=imp.source_file,
-                        line_number=imp.line_number,
-                        evidence=evidence_text,
-                        provider_name=provider,
-                        regulatory_tags=list(_CATEGORY_TAGS[SignalCategory.GENAI_LLM]),
-                    ),
+                    category=SignalCategory.GENAI_LLM,
+                    source=SignalSource.PYTHON_AST,
+                    source_file=imp.source_file,
+                    line_number=imp.line_number,
+                    evidence=evidence_text,
+                    shadow_evidence=f"Unapproved AI provider SDK import: {evidence_text}",
+                    provider=provider,
+                    approved_providers=approved_providers,
                 )
-                if provider not in approved_providers:
-                    _append_unique_signal(
-                        signals,
-                        seen_signals,
-                        PrefilterSignal(
-                            category=SignalCategory.SHADOW_AI,
-                            source=SignalSource.PYTHON_AST,
-                            source_file=imp.source_file,
-                            line_number=imp.line_number,
-                            evidence=f"Unapproved AI provider SDK import: {evidence_text}",
-                            provider_name=provider,
-                            regulatory_tags=list(_CATEGORY_TAGS[SignalCategory.SHADOW_AI]),
-                        ),
-                    )
 
     for sdk_call in snapshot.sdk_calls:
         norm_symbol = _normalize_identifier(sdk_call.symbol)
@@ -275,36 +426,28 @@ def evaluate_prefilter_snapshot(
                 ),
             )
         elif provider is not None:
-            _append_unique_signal(
+            _emit_provider_and_shadow_signals(
                 signals,
                 seen_signals,
-                PrefilterSignal(
-                    category=SignalCategory.GENAI_LLM,
-                    source=SignalSource.PYTHON_AST,
-                    source_file=sdk_call.source_file,
-                    line_number=sdk_call.line_number,
-                    evidence=sdk_call.evidence,
-                    provider_name=provider,
-                    regulatory_tags=list(_CATEGORY_TAGS[SignalCategory.GENAI_LLM]),
-                ),
+                category=SignalCategory.GENAI_LLM,
+                source=SignalSource.PYTHON_AST,
+                source_file=sdk_call.source_file,
+                line_number=sdk_call.line_number,
+                evidence=sdk_call.evidence,
+                shadow_evidence=f"Unapproved AI provider call: {sdk_call.evidence}",
+                provider=provider,
+                approved_providers=approved_providers,
             )
-            if provider not in approved_providers:
-                _append_unique_signal(
-                    signals,
-                    seen_signals,
-                    PrefilterSignal(
-                        category=SignalCategory.SHADOW_AI,
-                        source=SignalSource.PYTHON_AST,
-                        source_file=sdk_call.source_file,
-                        line_number=sdk_call.line_number,
-                        evidence=f"Unapproved AI provider call: {sdk_call.evidence}",
-                        provider_name=provider,
-                        regulatory_tags=list(_CATEGORY_TAGS[SignalCategory.SHADOW_AI]),
-                    ),
-                )
 
     for dep in snapshot.dependencies:
-        category = _match_capability_category(dep.package_name)
+        if dep.source == SignalSource.PACKAGE_JSON:
+            norm_npm = _normalize_npm_package(dep.package_name)
+            category = _match_npm_capability_category(norm_npm)
+            provider = _NPM_PROVIDER_MAP.get(norm_npm)
+        else:
+            category = _match_capability_category(dep.package_name)
+            provider = _match_provider(dep.package_name)
+
         if category is not None:
             _append_unique_signal(
                 signals,
@@ -319,35 +462,37 @@ def evaluate_prefilter_snapshot(
                 ),
             )
 
-        provider = _match_provider(dep.package_name)
         if provider is not None:
-            _append_unique_signal(
+            _emit_provider_and_shadow_signals(
                 signals,
                 seen_signals,
-                PrefilterSignal(
-                    category=SignalCategory.GENAI_LLM,
-                    source=dep.source,
-                    source_file=dep.source_file,
-                    line_number=dep.line_number,
-                    evidence=f"dependency {dep.package_name}",
-                    provider_name=provider,
-                    regulatory_tags=list(_CATEGORY_TAGS[SignalCategory.GENAI_LLM]),
-                ),
+                category=SignalCategory.GENAI_LLM,
+                source=dep.source,
+                source_file=dep.source_file,
+                line_number=dep.line_number,
+                evidence=f"dependency {dep.package_name}",
+                shadow_evidence=f"Unapproved AI provider dependency: {dep.package_name}",
+                provider=provider,
+                approved_providers=approved_providers,
             )
-            if provider not in approved_providers:
-                _append_unique_signal(
-                    signals,
-                    seen_signals,
-                    PrefilterSignal(
-                        category=SignalCategory.SHADOW_AI,
-                        source=dep.source,
-                        source_file=dep.source_file,
-                        line_number=dep.line_number,
-                        evidence=f"Unapproved AI provider dependency: {dep.package_name}",
-                        provider_name=provider,
-                        regulatory_tags=list(_CATEGORY_TAGS[SignalCategory.SHADOW_AI]),
-                    ),
-                )
+
+    for endpoint in snapshot.http_endpoints:
+        url_path = urlsplit(endpoint.sanitized_url).path
+        matched = match_http_ai_endpoint(endpoint.host, url_path)
+        if matched is not None:
+            provider, category = matched
+            _emit_provider_and_shadow_signals(
+                signals,
+                seen_signals,
+                category=category,
+                source=SignalSource.HTTP_ENDPOINT,
+                source_file=endpoint.source_file,
+                line_number=endpoint.line_number,
+                evidence=f"{endpoint.client_library} -> {endpoint.sanitized_url}",
+                shadow_evidence=f"Unapproved AI provider HTTP endpoint: {endpoint.sanitized_url}",
+                provider=provider,
+                approved_providers=approved_providers,
+            )
 
     for env_entry in snapshot.env_keys:
         provider = _ENV_KEY_PROVIDER_MAP.get(env_entry.key_name.strip().upper())
@@ -401,14 +546,10 @@ def evaluate_prefilter_snapshot(
                 "(missing ai-manifest.yaml intended_purpose and substantive README.md)."
             )
 
-        if any(
-            warning.code in {ScanWarningCode.MALFORMED_MANIFEST, ScanWarningCode.UNSAFE_YAML}
-            for warning in snapshot.warnings
-        ):
-            escalation_reasons.append(
-                "Manifest parsing failed or contained unsafe YAML; human review of AI intent "
-                "is required."
-            )
+    warning_codes = {warning.code for warning in snapshot.warnings}
+    for codes_group, reason in _COVERAGE_WARNING_GROUPS:
+        if warning_codes & codes_group:
+            escalation_reasons.append(reason)
 
     tag_set: set[str] = set()
     for signal in signals:

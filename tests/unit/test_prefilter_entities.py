@@ -13,6 +13,7 @@ from domain.entities.prefilter import (
     DynamicImportCall,
     EnvKeyEntry,
     ExtractedImport,
+    HttpEndpointCall,
     PrefilterAssessment,
     PrefilterSignal,
     RepositoryScanSnapshot,
@@ -126,3 +127,55 @@ def test_prefilter_snapshot_and_line_number_constraints() -> None:
     )
     assert snapshot.manifest_intent is not None
     assert snapshot.manifest_intent.approved_providers == ["gemini"]
+    assert snapshot.http_endpoints == []
+
+
+def test_sprint7_prefilter_enums_and_http_endpoint_url_sanitization() -> None:
+    """Verify Sprint 7 enum extensions, HttpEndpointCall URL sanitization, and snapshot defaults."""
+    assert SignalSource.PACKAGE_JSON == "PACKAGE_JSON"
+    assert SignalSource.HTTP_ENDPOINT == "HTTP_ENDPOINT"
+    assert ScanWarningCode.EXCLUDED_DIR_WITH_CODE == "EXCLUDED_DIR_WITH_CODE"
+
+    call = HttpEndpointCall(
+        source_file="client.py",
+        line_number=12,
+        client_library="httpx",
+        host="  API.OpenAI.COM  ",
+        sanitized_url="https://user:secret@api.openai.com:443/v1/chat/completions?api-key=sk-123#frag",
+    )
+    assert call.host == "api.openai.com"
+    assert call.sanitized_url == "https://api.openai.com:443/v1/chat/completions"
+
+    with pytest.raises(ValidationError):
+        HttpEndpointCall(
+            source_file="client.py",
+            line_number=0,
+            client_library="httpx",
+            host="api.openai.com",
+            sanitized_url="https://api.openai.com/v1/chat/completions",
+        )
+
+    with pytest.raises(ValidationError):
+        HttpEndpointCall(
+            source_file="client.py",
+            line_number=1,
+            client_library="httpx",
+            host="api.openai.com",
+            sanitized_url="ftp://api.openai.com/v1/chat/completions",
+        )
+
+    with pytest.raises(ValidationError):
+        HttpEndpointCall(
+            source_file="client.py",
+            line_number=1,
+            client_library="httpx",
+            host="api.openai.com",
+            sanitized_url="/relative/only",
+        )
+
+    snapshot = RepositoryScanSnapshot(
+        repository_root_name="http-repo",
+        scanned_python_files=1,
+        http_endpoints=[call],
+    )
+    assert snapshot.http_endpoints == [call]

@@ -18,3 +18,6 @@ Invoking generative LLMs on every file of a target repository incurs unnecessary
 ## Consequences
 - **Positive:** Eliminates LLM spend on repositories without AI/high-risk signals, prevents code execution during scanning, and establishes a clean trust boundary for Sprint 3 OWASP guardrails.
 - **Negative:** Obfuscated or dynamically loaded imports (`__import__`) require explicit AST call-pattern rules or human-review escalation.
+
+## Sprint 7 Amendment
+- Extended by [ADR-0009](./0009-fail-closed-prefilter-coverage-and-excerpt-isolation.md) to enforce unconditional `needs_human_review=True` on incomplete scan coverage (even with `signals == []`), PEP 263 `tokenize.open()` decoding, `pyvenv.cfg` virtualenv pruning checks, monorepo/`-r`/`package.json` inspection, raw HTTP Shadow AI endpoint detection, and `SourceExcerptExtractor` fallback isolation for `--force-llm`.

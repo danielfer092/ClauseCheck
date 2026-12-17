@@ -18,7 +18,10 @@ if TYPE_CHECKING:
         verify_candidate_findings,
     )
     from domain.services.citation_verifier import verify_finding_citation
-    from domain.services.prefilter_evaluator import evaluate_prefilter_snapshot
+    from domain.services.prefilter_evaluator import (
+        evaluate_prefilter_snapshot,
+        match_http_ai_endpoint,
+    )
     from domain.services.prompt_guardrail import (
         build_guardrailed_payload,
         generate_crypto_nonce,
@@ -61,6 +64,7 @@ __all__ = [
     "generate_crypto_nonce",
     "generate_model_card_markdown",
     "generate_pr_summary_markdown",
+    "match_http_ai_endpoint",
     "neutralize_github_workflow_commands",
     "normalize_sarif_relative_uri",
     "sanitize_untrusted_text",
@@ -97,10 +101,10 @@ def __getattr__(name: str) -> object:
         from domain.services import citation_verifier
 
         return citation_verifier.verify_finding_citation
-    if name == "evaluate_prefilter_snapshot":
+    if name in {"evaluate_prefilter_snapshot", "match_http_ai_endpoint"}:
         from domain.services import prefilter_evaluator
 
-        return prefilter_evaluator.evaluate_prefilter_snapshot
+        return getattr(prefilter_evaluator, name)
     if name in {
         "canonicalize_article_ref",
         "canonicalize_cross_references",
