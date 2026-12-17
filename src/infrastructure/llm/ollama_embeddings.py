@@ -15,6 +15,7 @@ from tenacity import (
 
 from domain.entities.normative_chunk import validate_embedding_vector
 from domain.exceptions import EmbeddingDimensionError, EmbeddingProviderError
+from infrastructure.llm.rate_limiter import AsyncOutboundRateLimiter
 
 
 class OllamaEmbeddingProvider:
@@ -31,6 +32,7 @@ class OllamaEmbeddingProvider:
         retry_max_seconds: float = 8.0,
         timeout_seconds: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        rate_limiter: AsyncOutboundRateLimiter | None = None,
     ) -> None:
         if batch_size < 1:
             raise EmbeddingProviderError("embedding_batch_size must be >= 1.")
@@ -45,6 +47,7 @@ class OllamaEmbeddingProvider:
         self._retry_max_seconds = retry_max_seconds
         self._timeout_seconds = timeout_seconds
         self._transport = transport
+        self._rate_limiter = rate_limiter
 
     def _retrying(self) -> AsyncRetrying:
         return AsyncRetrying(
@@ -63,27 +66,33 @@ class OllamaEmbeddingProvider:
             timeout=self._timeout_seconds,
             transport=self._transport,
         ) as client:
+
+            async def _call() -> list[list[float]]:
+                response = await client.post(
+                    "/api/embed",
+                    json={"model": self._model, "input": inputs},
+                )
+                response.raise_for_status()
+                payload: Any = response.json()
+                if not isinstance(payload, dict) or not isinstance(payload.get("embeddings"), list):
+                    raise EmbeddingProviderError(
+                        "Ollama /api/embed response missing 'embeddings' list."
+                    )
+                raw_embeddings: list[Any] = payload["embeddings"]
+                if len(raw_embeddings) != len(inputs):
+                    raise EmbeddingDimensionError(
+                        f"Ollama returned {len(raw_embeddings)} vectors for {len(inputs)} inputs."
+                    )
+                return [validate_embedding_vector(vec) for vec in raw_embeddings]
+
+            if self._rate_limiter is not None:
+                return await self._rate_limiter.execute(
+                    _call,
+                    non_retryable=(EmbeddingDimensionError, EmbeddingProviderError),
+                )
             async for attempt in self._retrying():
                 with attempt:
-                    response = await client.post(
-                        "/api/embed",
-                        json={"model": self._model, "input": inputs},
-                    )
-                    response.raise_for_status()
-                    payload: Any = response.json()
-                    if not isinstance(payload, dict) or not isinstance(
-                        payload.get("embeddings"), list
-                    ):
-                        raise EmbeddingProviderError(
-                            "Ollama /api/embed response missing 'embeddings' list."
-                        )
-                    raw_embeddings: list[Any] = payload["embeddings"]
-                    if len(raw_embeddings) != len(inputs):
-                        raise EmbeddingDimensionError(
-                            f"Ollama returned {len(raw_embeddings)} vectors for "
-                            f"{len(inputs)} inputs."
-                        )
-                    return [validate_embedding_vector(vec) for vec in raw_embeddings]
+                    return await _call()
         raise EmbeddingProviderError("Ollama embedding retry loop terminated unexpectedly.")
 
     async def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:

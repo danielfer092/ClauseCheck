@@ -19,6 +19,7 @@ from domain.entities.normative_chunk import NormativeChunk
 from domain.entities.prefilter import PrefilterSignal
 from domain.exceptions import LLMProviderError
 from infrastructure.llm.prompts import build_audit_system_prompt, build_audit_user_prompt
+from infrastructure.llm.rate_limiter import AsyncOutboundRateLimiter
 
 
 class GroqComplianceAuditorLLM:
@@ -36,6 +37,7 @@ class GroqComplianceAuditorLLM:
         retry_min_seconds: float = 0.5,
         retry_max_seconds: float = 8.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        rate_limiter: AsyncOutboundRateLimiter | None = None,
     ) -> None:
         secret_value = api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
         clean_key = secret_value.strip() if isinstance(secret_value, str) else ""
@@ -57,6 +59,7 @@ class GroqComplianceAuditorLLM:
         self._retry_max_seconds = retry_max_seconds
         self._transport = transport
         self._last_token_usage: tuple[int, int] | None = None
+        self._rate_limiter = rate_limiter
 
     @property
     def provider_name(self) -> str:
@@ -132,35 +135,44 @@ class GroqComplianceAuditorLLM:
                 timeout=self._timeout,
                 transport=self._transport,
             ) as client:
+
+                async def _call() -> AuditLLMOutput:
+                    response = await client.post(
+                        "/chat/completions",
+                        headers=headers,
+                        json=request_body,
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
+                    usage = payload.get("usage") if isinstance(payload, dict) else None
+                    if isinstance(usage, dict):
+                        in_tok = usage.get("prompt_tokens")
+                        out_tok = usage.get("completion_tokens")
+                        if isinstance(in_tok, int) and isinstance(out_tok, int):
+                            self._last_token_usage = (max(0, in_tok), max(0, out_tok))
+                    choices = payload.get("choices") if isinstance(payload, dict) else None
+                    first = choices[0] if isinstance(choices, list) and choices else None
+                    message = first.get("message") if isinstance(first, dict) else None
+                    content = message.get("content") if isinstance(message, dict) else None
+                    if not isinstance(content, str) or not content.strip():
+                        raise LLMProviderError(
+                            "Groq returned an empty or malformed response payload."
+                        )
+                    try:
+                        return AuditLLMOutput.model_validate_json(content)
+                    except ValidationError as exc:
+                        raise LLMProviderError(
+                            f"Groq returned invalid AuditLLMOutput JSON: {type(exc).__name__}."
+                        ) from exc
+
+                if self._rate_limiter is not None:
+                    return await self._rate_limiter.execute(
+                        _call,
+                        non_retryable=(LLMProviderError,),
+                    )
                 async for attempt in self._retrying():
                     with attempt:
-                        response = await client.post(
-                            "/chat/completions",
-                            headers=headers,
-                            json=request_body,
-                        )
-                        response.raise_for_status()
-                        payload = response.json()
-                        usage = payload.get("usage") if isinstance(payload, dict) else None
-                        if isinstance(usage, dict):
-                            in_tok = usage.get("prompt_tokens")
-                            out_tok = usage.get("completion_tokens")
-                            if isinstance(in_tok, int) and isinstance(out_tok, int):
-                                self._last_token_usage = (max(0, in_tok), max(0, out_tok))
-                        choices = payload.get("choices") if isinstance(payload, dict) else None
-                        first = choices[0] if isinstance(choices, list) and choices else None
-                        message = first.get("message") if isinstance(first, dict) else None
-                        content = message.get("content") if isinstance(message, dict) else None
-                        if not isinstance(content, str) or not content.strip():
-                            raise LLMProviderError(
-                                "Groq returned an empty or malformed response payload."
-                            )
-                        try:
-                            return AuditLLMOutput.model_validate_json(content)
-                        except ValidationError as exc:
-                            raise LLMProviderError(
-                                f"Groq returned invalid AuditLLMOutput JSON: {type(exc).__name__}."
-                            ) from exc
+                        return await _call()
         except LLMProviderError:
             raise
         except Exception as exc:

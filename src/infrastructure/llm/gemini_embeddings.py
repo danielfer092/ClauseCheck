@@ -16,6 +16,7 @@ from tenacity import (
 
 from domain.entities.normative_chunk import EMBEDDING_DIMENSION, validate_embedding_vector
 from domain.exceptions import EmbeddingDimensionError, EmbeddingProviderError
+from infrastructure.llm.rate_limiter import AsyncOutboundRateLimiter
 
 
 class _GeminiClientProtocol(Protocol):
@@ -52,6 +53,7 @@ class GeminiEmbeddingProvider:
         retry_min_seconds: float = 0.5,
         retry_max_seconds: float = 8.0,
         client: _GeminiClientProtocol | None = None,
+        rate_limiter: AsyncOutboundRateLimiter | None = None,
     ) -> None:
         if batch_size < 1:
             raise EmbeddingProviderError("embedding_batch_size must be >= 1.")
@@ -59,6 +61,7 @@ class GeminiEmbeddingProvider:
         self._max_retries = max(0, max_retries)
         self._retry_min_seconds = retry_min_seconds
         self._retry_max_seconds = retry_max_seconds
+        self._rate_limiter = rate_limiter
 
         if client is not None:
             self._client: _GeminiClientProtocol = client
@@ -115,27 +118,44 @@ class GeminiEmbeddingProvider:
         return all_vectors
 
     async def _embed_batch_with_retry(self, batch: list[str]) -> list[list[float]]:
+        async def _call() -> list[list[float]]:
+            return await self._client.aembed_documents(
+                batch,
+                batch_size=len(batch),
+                task_type="RETRIEVAL_DOCUMENT",
+                output_dimensionality=EMBEDDING_DIMENSION,
+            )
+
+        if self._rate_limiter is not None:
+            return await self._rate_limiter.execute(
+                _call,
+                non_retryable=(EmbeddingDimensionError, EmbeddingProviderError),
+            )
         async for attempt in self._retrying():
             with attempt:
-                return await self._client.aembed_documents(
-                    batch,
-                    batch_size=len(batch),
-                    task_type="RETRIEVAL_DOCUMENT",
-                    output_dimensionality=EMBEDDING_DIMENSION,
-                )
+                return await _call()
         raise EmbeddingProviderError("Gemini embedding retry loop terminated unexpectedly.")
 
     async def embed_query(self, text: str) -> list[float]:
         """Embed a single query text with strict 768-dim validation."""
+
+        async def _call() -> list[float]:
+            raw_vector = await self._client.aembed_query(
+                text,
+                task_type="RETRIEVAL_QUERY",
+                output_dimensionality=EMBEDDING_DIMENSION,
+            )
+            return validate_embedding_vector(raw_vector)
+
         try:
+            if self._rate_limiter is not None:
+                return await self._rate_limiter.execute(
+                    _call,
+                    non_retryable=(EmbeddingDimensionError, EmbeddingProviderError),
+                )
             async for attempt in self._retrying():
                 with attempt:
-                    raw_vector = await self._client.aembed_query(
-                        text,
-                        task_type="RETRIEVAL_QUERY",
-                        output_dimensionality=EMBEDDING_DIMENSION,
-                    )
-                    return validate_embedding_vector(raw_vector)
+                    return await _call()
         except (EmbeddingDimensionError, EmbeddingProviderError):
             raise
         except Exception as exc:
