@@ -23,6 +23,8 @@ EXTENDED_SECURITY_COUNTERS: Final[tuple[str, ...]] = (
     "ssrf_blocked_total",
     "admin_change_total",
     "telemetry_scrubber_dropped_total",
+    "siem_delivery_failed_total",
+    "siem_queue_dropped_total",
 )
 
 _EVENT_TYPE_TO_COUNTERS: Final[dict[str, tuple[str, ...]]] = {

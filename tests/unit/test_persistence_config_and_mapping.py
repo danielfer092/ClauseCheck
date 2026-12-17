@@ -127,14 +127,15 @@ def test_init_db_sql_contains_idempotent_schema_constraints_and_indexes() -> Non
 
 
 def test_split_sql_statements_preserves_dollar_quoted_blocks() -> None:
-    """Verify _split_sql_statements keeps DO $$ ... END $$; intact as one statement."""
+    """Verify _split_sql_statements keeps DO $$ ... END $$; blocks intact as single statements."""
     sql = INIT_DB_SQL.read_text(encoding="utf-8")
     statements = _split_sql_statements(sql)
     do_blocks = [stmt for stmt in statements if stmt.lstrip().upper().startswith("DO $$")]
-    assert len(do_blocks) == 1
-    assert "clausecheck_ingest" in do_blocks[0]
-    assert "clausecheck_audit_ro" in do_blocks[0]
-    assert do_blocks[0].rstrip().endswith("$$")
+    assert len(do_blocks) == 2
+    assert "pgaudit" in do_blocks[0]
+    assert "clausecheck_ingest" in do_blocks[1]
+    assert "clausecheck_audit_ro" in do_blocks[1]
+    assert all(block.rstrip().endswith("$$") for block in do_blocks)
 
 
 def test_docker_compose_binds_postgres_to_loopback_only() -> None:

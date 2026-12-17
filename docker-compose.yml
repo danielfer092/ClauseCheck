@@ -6,9 +6,12 @@ x-default-logging: &default-logging
 
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    build:
+      context: ./deploy/postgres
+    image: clausecheck-postgres-pgaudit:pg16
     container_name: clausecheck-db
     restart: unless-stopped
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.audit.conf"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-compliance}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-compliance}
@@ -18,6 +21,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+      - ./deploy/postgres/postgresql.audit.conf:/etc/postgresql/postgresql.audit.conf:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-compliance} -d ${POSTGRES_DB:-compliance_db}"]
       interval: 5s
@@ -103,9 +107,52 @@ services:
       - loki
     logging: *default-logging
 
+  langfuse-db:
+    image: postgres:16-alpine
+    container_name: clausecheck-langfuse-db
+    profiles: ["langfuse"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${LANGFUSE_DB_USER:-langfuse}
+      POSTGRES_PASSWORD: ${LANGFUSE_DB_PASSWORD:-}
+      POSTGRES_DB: ${LANGFUSE_DB_NAME:-langfuse}
+    volumes:
+      - langfuse_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${LANGFUSE_DB_USER:-langfuse} -d ${LANGFUSE_DB_NAME:-langfuse}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+
+  langfuse-web:
+    image: langfuse/langfuse:2.95.0
+    container_name: clausecheck-langfuse-web
+    profiles: ["langfuse"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${LANGFUSE_DB_USER:-langfuse}:${LANGFUSE_DB_PASSWORD:-}@langfuse-db:5432/${LANGFUSE_DB_NAME:-langfuse}
+      NEXTAUTH_URL: http://127.0.0.1:3001
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-}
+      SALT: ${LANGFUSE_SALT:-}
+      TELEMETRY_ENABLED: "false"
+      LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      langfuse-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/public/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+
 volumes:
   pgdata:
   tempo_data:
   prom_data:
   loki_data:
   grafana_data:
+  langfuse_pgdata:
