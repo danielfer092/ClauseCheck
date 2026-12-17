@@ -8,6 +8,7 @@ from domain.ports.legal_document_parser import LegalDocumentParser
 from domain.ports.normative_repository import NormativeRepository
 from domain.ports.repository_scanner import InlineArtifactScanner, RepositoryScanner
 from domain.ports.telemetry import (
+    AlertPriority,
     AttributePrimitive,
     AuditEventOutcome,
     AuditEventSeverity,
@@ -19,9 +20,11 @@ from domain.ports.telemetry import (
     TelemetrySpanHandle,
     TelemetrySurface,
     TokenType,
+    classify_alert_priority,
 )
 
 __all__ = [
+    "AlertPriority",
     "AttributePrimitive",
     "AuditEngine",
     "AuditEventOutcome",
@@ -41,4 +44,5 @@ __all__ = [
     "TelemetrySurface",
     "TextScrubberPort",
     "TokenType",
+    "classify_alert_priority",
 ]

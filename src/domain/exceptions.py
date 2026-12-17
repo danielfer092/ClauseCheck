@@ -69,3 +69,7 @@ class ArtifactExportError(DomainError):
 
 class MCPBoundaryError(DomainError):
     """Raised when an MCP transport, workspace confinement, or auth boundary is violated."""
+
+
+class OidcAuthError(DomainError):
+    """Raised when OAuth2/OIDC configuration, JWT/JWKS validation, or tenant binding fails."""

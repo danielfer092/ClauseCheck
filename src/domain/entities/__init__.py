@@ -20,6 +20,15 @@ from domain.entities.audit import (
     validate_tenant_id,
 )
 from domain.entities.audit_finding import AuditFinding, RiskLevel
+from domain.entities.evaluation import (
+    EvalCase,
+    EvalCaseFile,
+    EvalCaseResult,
+    EvalCategory,
+    EvalDataset,
+    EvalExecutionMode,
+    EvalSuiteSummary,
+)
 from domain.entities.legal_document import ParsedClauseDraft, ParsedLegalDocument
 from domain.entities.normative_chunk import (
     EMBEDDING_DIMENSION,
@@ -60,6 +69,13 @@ __all__ = [
     "DynamicImportCall",
     "EMBEDDING_DIMENSION",
     "EnvKeyEntry",
+    "EvalCase",
+    "EvalCaseFile",
+    "EvalCaseResult",
+    "EvalCategory",
+    "EvalDataset",
+    "EvalExecutionMode",
+    "EvalSuiteSummary",
     "ExtractedImport",
     "GLOBAL_TENANT_ID",
     "GroundingStatus",
