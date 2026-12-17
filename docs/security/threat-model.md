@@ -117,7 +117,12 @@ As new delivery and operational surfaces are introduced in upcoming sprints, thi
 - **Sprint 4 (`004-privacy-preserving-observability`, `ADR-0006`):**
   - `TelemetryPort` hexagonal isolation, fail-closed `scrubber.py` (dropping telemetry on scrubbing errors), and fail-open exporter resilience.
   - Unsampled `security_audit.py` (`admin.*` & intrusion signals), dedicated `OBSERVABILITY_HMAC_KEY` pseudonymization, gated `/metrics`, and OpenTelemetry/Sentry/LLM-tracing privacy verification gates.
-- **Sprint 5 (`FastMCP` IDE Server, Transparency Generators & CI/CD SARIF):**
+- **Sprint 5 (`FastMCP` / `MCPServer` IDE Server, Transparency Generators & CI/CD SARIF — Implemented):**
+  - Dual-transport trust boundary (`stdio` workspace confinement & `stderr`-only logs vs. remote `streamable_http` zero-filesystem & fail-closed auth), pure SARIF v2.1.0 & Art. 50/Model Card generators, and SHA-pinned CI workflow.
+- **Sprint 6 (`006-cloud-auth-and-rag-eval`, `ADR-0008` — Implemented):**
+  - **OAuth2/OIDC & Multi-Tenant Binding:** Asymmetric JWT/JWKS verification (`RS256`, `ES256`, `EdDSA` only; `alg=none` and HMAC confusion rejected) across FastAPI and remote MCP `streamable_http`, strict `tenant_id` claim binding (`403` `P1` `security.auth.tenant_mismatch`), trusted-proxy CIDR `X-Forwarded-For` validation, conditional `Strict-Transport-Security`, and per-tenant / pre-auth-IP `429` remote MCP rate limiting (`P2` `security.rate_limited`, `stdio` exempt).
+  - **Off-Host SIEM/WORM, `P1`/`P2` Alerting & PostgreSQL `pgaudit`:** Bounded async SIEM shipping strictly post-`scrubber.py` (`https://` enforced outside loopback in `production`, fail-open delivery), `pgaudit.log = 'ddl,role,write'` with `pgaudit.log_parameter = off` (`deploy/postgres/postgresql.audit.conf`), and loopback-only `--profile langfuse`.
+  - **Outbound Quota Governance & Adversarial Evals:** Infrastructure-only `AsyncOutboundRateLimiter` (RPM token bucket + jittered backoff) and 20-case Ragas evaluation dataset verifying prompt-injection, temporal, and multi-tenant isolation boundaries.
   - Local workspace path boundary enforcement in `FastMCP` tool invocations (preventing arbitrary host file reads outside the active repository root).
   - Integrity and secret-free output validation in generated Model Cards, EU AI Act Art. 50 Transparency Notices, and SARIF reports.
   - Least-privilege `GITHUB_TOKEN` permissions (`contents: read`, `security-events: write`) and fork-PR isolation in GitHub Actions workflows.
