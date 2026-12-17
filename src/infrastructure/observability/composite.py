@@ -25,6 +25,7 @@ from infrastructure.observability.otel import OTelTelemetryAdapter
 from infrastructure.observability.scrubber import scrub_text
 from infrastructure.observability.security_audit import SecurityAuditEmitter
 from infrastructure.observability.sentry import SentryTelemetryAdapter
+from infrastructure.observability.siem import SiemHttpShipper
 
 _logger = logging.getLogger(__name__)
 
@@ -204,6 +205,10 @@ class CompositeTelemetryAdapter:
                 self._sentry.flush()
             except Exception:
                 pass
+        try:
+            self._audit_emitter.flush()
+        except Exception:
+            pass
 
     def shutdown(self) -> None:
         """Shutdown all active telemetry sinks and audit file handles fail-open."""
@@ -251,6 +256,18 @@ def build_telemetry_adapter(
         if isinstance(external_adapter, OTelTelemetryAdapter):
             external_adapter.increment_scrubber_dropped(channel=channel, record_registry=False)
 
+    siem_shipper: SiemHttpShipper | None = None
+    if settings.siem_webhook_url:
+        siem_shipper = SiemHttpShipper(
+            webhook_url=settings.siem_webhook_url,
+            api_key=settings.siem_api_key,
+            timeout_seconds=settings.siem_timeout_seconds,
+            max_retries=settings.siem_max_retries,
+            backoff_base_seconds=settings.siem_backoff_base_seconds,
+            queue_maxsize=settings.siem_queue_maxsize,
+            metrics=active_metrics,
+        )
+
     audit_emitter = SecurityAuditEmitter(
         stream_name=settings.security_audit_stream,
         stream=audit_stream,
@@ -258,6 +275,7 @@ def build_telemetry_adapter(
         workspace_root=workspace_root,
         metrics=active_metrics,
         on_scrubber_drop=_on_drop,
+        siem_shipper=siem_shipper,
     )
 
     sentry_adapter: SentryTelemetryAdapter | None = None

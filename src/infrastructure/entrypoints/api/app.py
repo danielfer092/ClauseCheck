@@ -21,6 +21,7 @@ from domain.exceptions import (
     InvalidAuditFindingError,
     InvalidQueryError,
     LLMProviderError,
+    OidcAuthError,
     PromptGuardrailError,
     RepositoryScanError,
     TemporalValidityError,
@@ -30,11 +31,13 @@ from domain.ports.audit_engine import AuditEngine
 from domain.ports.repository_scanner import InlineArtifactScanner
 from domain.ports.telemetry import SecurityAuditEvent, TelemetryPort
 from infrastructure.audit.graph import LangGraphAuditEngine
+from infrastructure.auth import OidcJwtVerifier
 from infrastructure.config import (
     AuditEngineSettings,
     EmbeddingSettings,
     LLMSettings,
     ObservabilitySettings,
+    OidcAuthSettings,
     PersistenceSettings,
     SecuritySettings,
 )
@@ -47,6 +50,7 @@ from infrastructure.entrypoints.api.security import (
     ApiKeyAuthenticator,
     InMemoryRateLimiter,
     SecurityHeadersMiddleware,
+    resolve_client_ip,
 )
 from infrastructure.llm.factory import create_auditor_llm, create_embedding_provider
 from infrastructure.observability.composite import build_telemetry_adapter
@@ -102,6 +106,8 @@ def create_app(
     rate_limiter: InMemoryRateLimiter | None = None,
     metrics: SecurityMetricsRegistry | None = None,
     telemetry: TelemetryPort | None = None,
+    oidc_settings: OidcAuthSettings | None = None,
+    oidc_verifier: OidcJwtVerifier | None = None,
 ) -> FastAPI:
     """Create a hardened FastAPI instance for ClauseCheck compliance audits."""
     active_engine_settings = engine_settings or AuditEngineSettings()
@@ -119,6 +125,28 @@ def create_app(
         else None
     )
     is_production = active_security_settings.environment == "production"
+    active_oidc_verifier = oidc_verifier
+    if active_oidc_verifier is None:
+        active_oidc_settings = oidc_settings or OidcAuthSettings()
+        active_oidc_settings.validate_for_environment(active_security_settings.environment)
+        if (
+            active_oidc_settings.oidc_enabled
+            and active_oidc_settings.oidc_issuer
+            and active_oidc_settings.oidc_audience
+            and active_oidc_settings.oidc_jwks_uri
+        ):
+            active_oidc_verifier = OidcJwtVerifier(
+                issuer=active_oidc_settings.oidc_issuer,
+                audience=active_oidc_settings.oidc_audience,
+                jwks_uri=active_oidc_settings.oidc_jwks_uri,
+                tenant_claim=active_oidc_settings.oidc_tenant_claim,
+                allowed_algorithms=active_oidc_settings.oidc_allowed_algorithms,
+                required_scopes=active_oidc_settings.oidc_required_scopes,
+                clock_skew_seconds=active_oidc_settings.oidc_clock_skew_seconds,
+                jwks_cache_ttl_seconds=active_oidc_settings.oidc_jwks_cache_ttl_seconds,
+                jwks_timeout_seconds=active_oidc_settings.oidc_jwks_timeout_seconds,
+                resource_server_url=active_oidc_settings.oidc_resource_server_url,
+            )
     authenticator = ApiKeyAuthenticator(
         api_keys_json=active_security_settings.api_keys_json,
         environment=active_security_settings.environment,
@@ -183,7 +211,10 @@ def create_app(
         openapi_url=None if is_production else "/openapi.json",
         lifespan=_lifespan,
     )
-    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(
+        SecurityHeadersMiddleware,
+        enable_hsts=is_production and active_security_settings.enable_hsts,
+    )
 
     def _resolve_use_case() -> RunComplianceAuditUseCase:
         nonlocal audit_engine
@@ -327,16 +358,18 @@ def create_app(
         request: Request,
         payload: AuditHttpRequest,
         x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> AuditReport:
         """Execute a compliance audit from a structured assessment or bounded inline files."""
-        client_ip = request.client.host if request.client is not None else "unknown"
+        client_ip = resolve_client_ip(request, active_security_settings.trusted_proxy_ips)
         ip_hash = pseudonymize_identifier(client_ip, hmac_key=hmac_key, fallback="local")
         target_tenant_hash = pseudonymize_identifier(
             payload.tenant_id, hmac_key=hmac_key, fallback="global"
         )
         actor_hash = target_tenant_hash
+        auth_configured = authenticator.is_configured or active_oidc_verifier is not None
 
-        if not authenticator.is_configured:
+        if not auth_configured:
             if not authenticator.allows_unauthenticated_dev:
                 active_telemetry.record_security_event(event_type="auth_store_503")
                 active_telemetry.record_http_error(
@@ -359,8 +392,59 @@ def create_app(
                     detail="API authentication store is not configured.",
                 )
         else:
-            bound_tenant = authenticator.authenticate(x_api_key)
-            if bound_tenant is None:
+            bound_tenant: str | None = None
+            has_bearer = bool(authorization and authorization.lower().startswith("bearer "))
+            if has_bearer and active_oidc_verifier is not None:
+                bearer_token = (authorization or "")[7:].strip()
+                try:
+                    identity = await active_oidc_verifier.verify_jwt(bearer_token)
+                except OidcAuthError as exc:
+                    active_telemetry.record_security_event(event_type="auth_401")
+                    active_telemetry.record_http_error(
+                        status_code=401, error_code="AUTH_INVALID_JWT"
+                    )
+                    active_telemetry.emit_security_audit(
+                        SecurityAuditEvent(
+                            event_type="security.auth.jwt_invalid",
+                            severity="HIGH",
+                            surface="api",
+                            actor_hash="anonymous",
+                            tenant_hash=target_tenant_hash,
+                            source_ip_hash=ip_hash,
+                            target_resource="/api/v1/audit",
+                            outcome="DENIED",
+                        )
+                    )
+                    raise HTTPException(
+                        status_code=401,
+                        detail="Invalid or expired bearer token.",
+                        headers={"WWW-Authenticate": "Bearer"},
+                    ) from exc
+                bound_tenant = identity.tenant_id
+            elif authenticator.is_configured and not has_bearer:
+                bound_tenant = authenticator.authenticate(x_api_key)
+                if bound_tenant is None:
+                    active_telemetry.record_security_event(event_type="auth_401")
+                    active_telemetry.record_http_error(
+                        status_code=401, error_code="AUTH_INVALID_KEY"
+                    )
+                    active_telemetry.emit_security_audit(
+                        SecurityAuditEvent(
+                            event_type="security.auth.failed",
+                            severity="HIGH",
+                            surface="api",
+                            actor_hash="anonymous",
+                            tenant_hash=target_tenant_hash,
+                            source_ip_hash=ip_hash,
+                            target_resource="/api/v1/audit",
+                            outcome="DENIED",
+                        )
+                    )
+                    raise HTTPException(
+                        status_code=401,
+                        detail="Missing or invalid X-API-Key.",
+                    )
+            else:
                 active_telemetry.record_security_event(event_type="auth_401")
                 active_telemetry.record_http_error(status_code=401, error_code="AUTH_INVALID_KEY")
                 active_telemetry.emit_security_audit(
@@ -377,8 +461,9 @@ def create_app(
                 )
                 raise HTTPException(
                     status_code=401,
-                    detail="Missing or invalid X-API-Key.",
+                    detail="Missing or invalid authentication credentials.",
                 )
+
             actor_hash = pseudonymize_identifier(bound_tenant, hmac_key=hmac_key, fallback="global")
             if bound_tenant != payload.tenant_id:
                 active_telemetry.record_security_event(event_type="tenant_403")
@@ -397,7 +482,7 @@ def create_app(
                 )
                 raise HTTPException(
                     status_code=403,
-                    detail="Authenticated API key is not authorized for the target tenant.",
+                    detail="Authenticated credentials are not authorized for the target tenant.",
                 )
 
         for bucket_key in (f"ip:{client_ip}", f"tenant:{payload.tenant_id}"):

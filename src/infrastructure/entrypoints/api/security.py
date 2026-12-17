@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import math
 import threading
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 
 from fastapi import Request, Response
 from pydantic import SecretStr
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.types import ASGIApp
 
 from domain.entities.audit import validate_tenant_id
 from domain.exceptions import AuditEngineError
@@ -27,8 +29,54 @@ _DEFENSIVE_HEADERS: dict[str, str] = {
 }
 
 
+_HSTS_VALUE = "max-age=63072000; includeSubDomains"
+
+
+def resolve_client_ip(request: Request, trusted_proxies: Sequence[str] = ()) -> str:
+    """Resolve client IP, honoring X-Forwarded-For only when peer is a trusted proxy."""
+    peer_ip = request.client.host.strip() if request.client and request.client.host else "unknown"
+    if not trusted_proxies or peer_ip == "unknown":
+        return peer_ip
+
+    try:
+        peer_addr = ipaddress.ip_address(peer_ip)
+    except ValueError:
+        return peer_ip
+
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for raw_entry in trusted_proxies:
+        cleaned = raw_entry.strip()
+        if not cleaned:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(cleaned, strict=False))
+        except ValueError:
+            continue
+
+    if not networks or not any(peer_addr in net for net in networks):
+        return peer_ip
+
+    xff = request.headers.get("x-forwarded-for", "")
+    if not xff.strip():
+        return peer_ip
+
+    hops = [part.strip() for part in xff.split(",") if part.strip()]
+    for hop in reversed(hops):
+        try:
+            hop_addr = ipaddress.ip_address(hop)
+        except ValueError:
+            continue
+        if not any(hop_addr in net for net in networks):
+            return str(hop_addr)
+    return peer_ip
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """Attach defensive OWASP security headers to every HTTP response."""
+
+    def __init__(self, app: ASGIApp, *, enable_hsts: bool = False) -> None:
+        super().__init__(app)
+        self._enable_hsts = enable_hsts
 
     async def dispatch(
         self,
@@ -38,6 +86,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         for header_name, header_value in _DEFENSIVE_HEADERS.items():
             response.headers[header_name] = header_value
+        if self._enable_hsts:
+            response.headers["Strict-Transport-Security"] = _HSTS_VALUE
         return response
 
 

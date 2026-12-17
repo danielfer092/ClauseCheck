@@ -31,6 +31,12 @@ FORBIDDEN_DOMAIN_IMPORTS: frozenset[str] = frozenset(
         "langsmith",
         "prometheus_client",
         "mcp",
+        "ragas",
+        "jwt",
+        "pyjwt",
+        "joserfc",
+        "authlib",
+        "cryptography",
     }
 )
 
@@ -75,12 +81,30 @@ def test_forbidden_import_detector_catches_synthetic_violations() -> None:
         "import os\n"
         "import sqlalchemy\n"
         "import mcp\n"
+        "import ragas\n"
+        "import jwt\n"
+        "import pyjwt\n"
+        "import joserfc\n"
+        "import authlib\n"
+        "import cryptography\n"
         "from mcp.server.mcpserver import MCPServer\n"
         "from pgvector.sqlalchemy import Vector\n"
         "from dotenv import load_dotenv\n"
         "from pydantic import BaseModel\n"
     )
-    assert find_forbidden_imports(sample) == {"os", "sqlalchemy", "mcp", "pgvector", "dotenv"}
+    assert find_forbidden_imports(sample) == {
+        "os",
+        "sqlalchemy",
+        "mcp",
+        "ragas",
+        "jwt",
+        "pyjwt",
+        "joserfc",
+        "authlib",
+        "cryptography",
+        "pgvector",
+        "dotenv",
+    }
 
 
 def test_domain_package_is_importable_from_src_root() -> None:

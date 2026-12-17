@@ -1,0 +1,104 @@
+groups:
+  - name: clausecheck_p1_critical_alerts
+    rules:
+      - alert: ClauseCheckTenantMismatchDetected
+        expr: increase(clausecheck_security_events_total{event_type="tenant_403"}[5m]) > 0
+        for: 0m
+        labels:
+          priority: P1
+          severity: critical
+        annotations:
+          summary: "Cross-tenant authorization mismatch detected (BOLA / tenant_403)"
+          description: "At least one cross-tenant request was rejected across API or remote MCP within 5m."
+
+      - alert: ClauseCheckAuthStoreUnavailable
+        expr: increase(clausecheck_security_events_total{event_type="auth_store_503"}[5m]) > 0
+        for: 0m
+        labels:
+          priority: P1
+          severity: critical
+        annotations:
+          summary: "Production authentication store unconfigured (auth_store_503)"
+          description: "ClauseCheck rejected requests fail-closed because no production auth store was configured."
+
+      - alert: ClauseCheckSecurityConfigDowngrade
+        expr: increase(clausecheck_security_events_total{event_type="admin_change"}[5m]) > 0
+        for: 0m
+        labels:
+          priority: P1
+          severity: critical
+        annotations:
+          summary: "Security configuration change or downgrade detected"
+          description: "Administrative security configuration mutation or downgrade event emitted."
+
+      - alert: ClauseCheckScrubberDropDetected
+        expr: increase(clausecheck_telemetry_scrubber_dropped_total[5m]) > 0
+        for: 0m
+        labels:
+          priority: P1
+          severity: critical
+        annotations:
+            summary: "Fail-closed telemetry scrubber dropped outbound payload"
+            description: "Scrubber encountered an error and dropped telemetry fail-closed to prevent data leakage."
+
+      - alert: ClauseCheckUpstream5xxRateHigh
+        expr: sum(rate(clausecheck_http_errors_total{status_class="5xx"}[5m])) > 0.05
+        for: 2m
+        labels:
+          priority: P1
+          severity: critical
+        annotations:
+          summary: "Elevated 5xx upstream provider or persistence error rate"
+          description: "ClauseCheck 5xx error rate exceeded threshold over a 5m window."
+
+  - name: clausecheck_p2_high_alerts
+    rules:
+      - alert: ClauseCheckAuthBruteForceSpike
+        expr: increase(clausecheck_security_events_total{event_type="auth_401"}[5m]) >= 10
+        for: 0m
+        labels:
+          priority: P2
+          severity: warning
+        annotations:
+          summary: "Spike in failed authentication attempts (auth_401)"
+          description: "Ten or more 401 authentication failures observed within 5m."
+
+      - alert: ClauseCheckRateLimitFlood
+        expr: increase(clausecheck_security_events_total{event_type="rate_limit_429"}[5m]) >= 20
+        for: 0m
+        labels:
+          priority: P2
+          severity: warning
+        annotations:
+          summary: "Sustained rate-limit rejections (rate_limit_429)"
+          description: "Twenty or more requests were throttled across API or remote MCP within 5m."
+
+      - alert: ClauseCheckPromptInjectionBurst
+        expr: increase(clausecheck_security_events_total{event_type="prompt_injection"}[10m]) >= 5
+        for: 0m
+        labels:
+          priority: P2
+          severity: warning
+        annotations:
+          summary: "Prompt injection breakout attempts neutralized"
+          description: "Five or more indirect prompt injection breakouts neutralized within 10m."
+
+      - alert: ClauseCheckCitationQuarantineDetected
+        expr: increase(clausecheck_security_events_total{event_type="citation_quarantined"}[5m]) > 0
+        for: 0m
+        labels:
+          priority: P2
+          severity: warning
+        annotations:
+          summary: "Unverified LLM citations quarantined fail-closed"
+          description: "Auditor output contained ungrounded citations and was quarantined."
+
+      - alert: ClauseCheckSSRFOrAstDosDetected
+        expr: increase(clausecheck_security_events_total{event_type=~"ssrf_blocked|ast_dos"}[10m]) > 0
+        for: 0m
+        labels:
+          priority: P2
+          severity: warning
+        annotations:
+          summary: "SSRF block or AST DoS safeguard triggered"
+          description: "One or more SSRF or AST recursion safeguard events recorded."

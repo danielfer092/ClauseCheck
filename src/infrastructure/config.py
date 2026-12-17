@@ -18,6 +18,7 @@ from domain.exceptions import (
     LLMProviderError,
     MCPBoundaryError,
     ObservabilityConfigError,
+    OidcAuthError,
 )
 
 _LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -87,6 +88,11 @@ class EmbeddingSettings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     embedding_batch_size: int = 50
     embedding_max_retries: int = 3
+    embedding_rpm_limit: int = Field(default=90, ge=1, le=10_000)
+    embedding_burst_capacity: int = Field(default=15, ge=1, le=1_000)
+    embedding_backoff_base_seconds: float = Field(default=0.5, gt=0.0, le=30.0)
+    embedding_backoff_max_seconds: float = Field(default=8.0, gt=0.0, le=120.0)
+    embedding_backoff_jitter_ratio: float = Field(default=0.25, ge=0.0, le=1.0)
 
     @field_validator("ollama_base_url")
     @classmethod
@@ -121,6 +127,11 @@ class LLMSettings(BaseSettings):
     llm_temperature: float = 0.0
     llm_timeout_seconds: float = 30.0
     llm_max_retries: int = 3
+    llm_rpm_limit: int = Field(default=60, ge=1, le=10_000)
+    llm_burst_capacity: int = Field(default=10, ge=1, le=1_000)
+    llm_backoff_base_seconds: float = Field(default=0.5, gt=0.0, le=30.0)
+    llm_backoff_max_seconds: float = Field(default=8.0, gt=0.0, le=120.0)
+    llm_backoff_jitter_ratio: float = Field(default=0.25, ge=0.0, le=1.0)
 
     @field_validator("ollama_base_url")
     @classmethod
@@ -186,6 +197,101 @@ class SecuritySettings(BaseSettings):
     allow_dev_unauthenticated: bool = False
     rate_limit_requests: int = Field(default=30, ge=1)
     rate_limit_window_seconds: int = Field(default=60, ge=1)
+    trusted_proxy_ips: list[str] = Field(default_factory=list)
+    enable_hsts: bool = True
+
+
+_DISALLOWED_JWT_ALGORITHMS: Final[frozenset[str]] = frozenset({"NONE", "HS256", "HS384", "HS512"})
+_ALLOWED_ASYMMETRIC_JWT_ALGORITHMS: Final[frozenset[str]] = frozenset(
+    {"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512", "EDDSA"}
+)
+
+
+class OidcAuthSettings(BaseSettings):
+    """Typed OAuth2/OIDC Resource-Server JWT/JWKS settings."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        populate_by_name=True,
+    )
+
+    oidc_enabled: bool = False
+    oidc_issuer: str | None = None
+    oidc_audience: str | None = None
+    oidc_jwks_uri: str | None = None
+    oidc_tenant_claim: str = "tenant_id"
+    oidc_required_scopes: list[str] = Field(default_factory=list)
+    oidc_allowed_algorithms: list[str] = Field(default_factory=lambda: ["RS256", "ES256", "EdDSA"])
+    oidc_clock_skew_seconds: int = Field(default=30, ge=0, le=300)
+    oidc_jwks_cache_ttl_seconds: float = Field(default=300.0, gt=0.0, le=3600.0)
+    oidc_jwks_timeout_seconds: float = Field(default=3.0, gt=0.1, le=15.0)
+    oidc_resource_server_url: str | None = None
+
+    @field_validator(
+        "oidc_issuer",
+        "oidc_audience",
+        "oidc_jwks_uri",
+        "oidc_resource_server_url",
+        mode="before",
+    )
+    @classmethod
+    def _clean_optional_strings(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        return _clean_optional_str(str(value))
+
+    @field_validator("oidc_allowed_algorithms")
+    @classmethod
+    def _validate_allowed_algorithms(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise OidcAuthError("oidc_allowed_algorithms must not be empty.")
+        normalized: list[str] = []
+        for raw_alg in value:
+            cleaned = raw_alg.strip()
+            upper = cleaned.upper()
+            if (
+                upper in _DISALLOWED_JWT_ALGORITHMS
+                or upper not in _ALLOWED_ASYMMETRIC_JWT_ALGORITHMS
+            ):
+                raise OidcAuthError(f"Unsupported or insecure OIDC JWT algorithm: {cleaned!r}.")
+            normalized.append("EdDSA" if upper == "EDDSA" else upper)
+        return normalized
+
+    @field_validator("oidc_jwks_uri", "oidc_issuer", "oidc_resource_server_url")
+    @classmethod
+    def _validate_urls(cls, value: str | None, info: object) -> str | None:
+        if value is None:
+            return None
+        field_name = str(getattr(info, "field_name", "oidc_url"))
+        return validate_http_base_url(
+            value,
+            setting_name=field_name,
+            error_cls=OidcAuthError,
+        )
+
+    def validate_for_environment(self, environment: Literal["production", "development"]) -> None:
+        """Enforce required OIDC coordinates and non-loopback HTTPS in production."""
+        is_prod = environment == "production"
+        if not self.oidc_enabled:
+            return
+        if not self.oidc_issuer or not self.oidc_audience or not self.oidc_jwks_uri:
+            raise OidcAuthError(
+                "OIDC_ISSUER, OIDC_AUDIENCE, and OIDC_JWKS_URI are required when OIDC_ENABLED=true."
+            )
+        for field_name, url in (
+            ("oidc_issuer", self.oidc_issuer),
+            ("oidc_jwks_uri", self.oidc_jwks_uri),
+            ("oidc_resource_server_url", self.oidc_resource_server_url),
+        ):
+            if url is not None:
+                validate_http_base_url(
+                    url,
+                    setting_name=field_name,
+                    error_cls=OidcAuthError,
+                    require_tls_for_non_loopback=is_prod,
+                )
 
 
 def _clean_optional_str(value: str | None) -> str | None:
@@ -226,8 +332,19 @@ class ObservabilitySettings(BaseSettings):
     langsmith_project: str = "clausecheck"
     security_audit_stream: Literal["stderr", "stdout"] = "stderr"
     security_audit_log_file: str | None = None
+    siem_webhook_url: str | None = None
+    siem_api_key: SecretStr | None = None
+    siem_timeout_seconds: float = Field(default=2.0, gt=0.1, le=15.0)
+    siem_max_retries: int = Field(default=2, ge=0, le=5)
+    siem_backoff_base_seconds: float = Field(default=0.25, gt=0.0, le=5.0)
+    siem_queue_maxsize: int = Field(default=256, ge=1, le=10_000)
 
-    @field_validator("otel_exporter_otlp_endpoint", "langfuse_host", mode="before")
+    @field_validator(
+        "otel_exporter_otlp_endpoint",
+        "langfuse_host",
+        "siem_webhook_url",
+        mode="before",
+    )
     @classmethod
     def _validate_optional_http_url(cls, value: object, info: object) -> str | None:
         if value is None:
@@ -314,6 +431,14 @@ class ObservabilitySettings(BaseSettings):
                 require_tls_for_non_loopback=is_prod,
             )
 
+        if self.siem_webhook_url is not None:
+            validate_http_base_url(
+                self.siem_webhook_url,
+                setting_name="siem_webhook_url",
+                error_cls=ObservabilityConfigError,
+                require_tls_for_non_loopback=is_prod,
+            )
+
         if _has_secret(self.sentry_dsn) and self.sentry_dsn is not None:
             validate_http_base_url(
                 self.sentry_dsn.get_secret_value(),
@@ -373,6 +498,9 @@ class MCPSettings(BaseSettings):
     mcp_default_tenant_id: str | None = None
     mcp_allow_local_artifact_writes: bool = False
     mcp_max_query_chars: int = Field(default=1000, ge=10, le=4000)
+    mcp_rate_limit_requests: int = Field(default=60, ge=1, le=10_000)
+    mcp_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    mcp_preauth_rate_limit_requests: int = Field(default=20, ge=1, le=10_000)
 
     @field_validator("mcp_allowed_root", mode="before")
     @classmethod

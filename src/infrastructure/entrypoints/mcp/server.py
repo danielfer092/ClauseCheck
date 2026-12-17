@@ -11,12 +11,14 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import AnyHttpUrl, ValidationError
+from pydantic import ValidationError
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 
 from application.dtos.artifacts import (
     GenerateComplianceArtifactsRequest,
@@ -41,14 +43,20 @@ from domain.ports.repository_scanner import InlineArtifactScanner, RepositorySca
 from domain.ports.telemetry import AuditEventSeverity, SecurityAuditEvent, TelemetryPort
 from domain.services.prefilter_evaluator import evaluate_prefilter_snapshot
 from infrastructure.audit.graph import LangGraphAuditEngine
+from infrastructure.auth import OidcJwtVerifier
 from infrastructure.config import (
     AuditEngineSettings,
     EmbeddingSettings,
     LLMSettings,
     MCPSettings,
     ObservabilitySettings,
+    OidcAuthSettings,
     PersistenceSettings,
     SecuritySettings,
+)
+from infrastructure.entrypoints.api.security import (
+    InMemoryRateLimiter,
+    SecurityHeadersMiddleware,
 )
 from infrastructure.entrypoints.mcp.schemas import (
     ArtifactBundleOutput,
@@ -57,6 +65,8 @@ from infrastructure.entrypoints.mcp.schemas import (
     QueryRegulationsToolOutput,
 )
 from infrastructure.entrypoints.mcp.security import (
+    RemoteMCPRateLimitMiddleware,
+    build_remote_auth_settings,
     build_remote_transport_security,
     build_resource_security,
     enforce_stdio_stderr_isolation,
@@ -87,6 +97,7 @@ class MCPServerDependencies:
     observability_settings: ObservabilitySettings | None = None
     security_settings: SecuritySettings | None = None
     audit_engine_settings: AuditEngineSettings | None = None
+    oidc_settings: OidcAuthSettings | None = None
     telemetry: TelemetryPort | None = None
     audit_engine: AuditEngine | None = None
     repository_scanner: RepositoryScanner | None = None
@@ -158,7 +169,31 @@ class _MCPRuntimeContext:
         self.scrubber = DefaultTextScrubber()
 
     def resolve_tenant_id(self, tenant_id: str | None) -> str:
-        """Resolve an explicit tenant_id or configured fallback and validate against allowlist."""
+        """Resolve verified OIDC tenant claim (remote) or explicit/default tenant_id (local)."""
+        access_token = get_access_token()
+        if access_token is not None:
+            claims = access_token.claims if isinstance(access_token.claims, dict) else {}
+            raw_claim = claims.get("tenant_id")
+            if not isinstance(raw_claim, str) or not raw_claim.strip():
+                raise TenantIsolationViolationError(
+                    "Authenticated bearer token is missing a valid tenant_id claim."
+                )
+            bound_tenant = validate_tenant_id(raw_claim)
+            if tenant_id is not None and tenant_id.strip():
+                requested = validate_tenant_id(tenant_id)
+                if requested != bound_tenant:
+                    self.emit_security_denial(
+                        event_type="security.auth.tenant_mismatch",
+                        target_resource="mcp_tool",
+                        tenant_id=bound_tenant,
+                        severity="HIGH",
+                        metric_event="tenant_403",
+                    )
+                    raise TenantIsolationViolationError(
+                        "Authenticated bearer token is not authorized for the requested tenant_id."
+                    )
+            return bound_tenant
+
         candidate = self.mcp_settings.mcp_default_tenant_id if tenant_id is None else tenant_id
         return validate_tenant_id(candidate)
 
@@ -206,6 +241,8 @@ class _MCPRuntimeContext:
         tenant_hash = pseudonymize_identifier(tenant_id, hmac_key=self.hmac_key, fallback="global")
         if metric_event == "allowlist_422":
             self.telemetry.record_security_event(event_type="allowlist_422")
+        elif metric_event == "tenant_403":
+            self.telemetry.record_security_event(event_type="tenant_403")
         self.telemetry.emit_security_audit(
             SecurityAuditEvent(
                 event_type=event_type,
@@ -748,32 +785,60 @@ def create_streamable_http_app(
     *,
     token_verifier: TokenVerifier | None = None,
     auth_settings: AuthSettings | None = None,
+    oidc_settings: OidcAuthSettings | None = None,
 ) -> Starlette:
-    """Build hardened Starlette Streamable HTTP app with fail-closed auth posture check."""
+    """Build hardened Starlette Streamable HTTP app with fail-closed auth and rate limiting."""
     resolved_deps = deps or MCPServerDependencies()
     mcp_settings = (resolved_deps.mcp_settings or MCPSettings()).model_copy(
         update={"mcp_transport": "streamable_http"}
     )
     security_settings = resolved_deps.security_settings or SecuritySettings()
-    validate_remote_auth_posture(mcp_settings, security_settings, token_verifier)
+    active_oidc = oidc_settings or resolved_deps.oidc_settings or OidcAuthSettings()
+    active_oidc.validate_for_environment(security_settings.environment)
+
+    effective_verifier = token_verifier
+    if (
+        effective_verifier is None
+        and active_oidc.oidc_enabled
+        and active_oidc.oidc_issuer
+        and active_oidc.oidc_audience
+        and active_oidc.oidc_jwks_uri
+    ):
+        effective_verifier = OidcJwtVerifier(
+            issuer=active_oidc.oidc_issuer,
+            audience=active_oidc.oidc_audience,
+            jwks_uri=active_oidc.oidc_jwks_uri,
+            tenant_claim=active_oidc.oidc_tenant_claim,
+            allowed_algorithms=active_oidc.oidc_allowed_algorithms,
+            required_scopes=active_oidc.oidc_required_scopes,
+            clock_skew_seconds=active_oidc.oidc_clock_skew_seconds,
+            jwks_cache_ttl_seconds=active_oidc.oidc_jwks_cache_ttl_seconds,
+            jwks_timeout_seconds=active_oidc.oidc_jwks_timeout_seconds,
+            resource_server_url=active_oidc.oidc_resource_server_url,
+        )
+
+    validate_remote_auth_posture(mcp_settings, security_settings, effective_verifier)
 
     effective_auth = auth_settings
-    if token_verifier is not None and effective_auth is None:
-        effective_auth = AuthSettings(
-            issuer_url=AnyHttpUrl("https://issuer.clausecheck.invalid"),
-            resource_server_url=AnyHttpUrl(
-                f"http://{mcp_settings.mcp_host}:{mcp_settings.mcp_port}"
-                f"{mcp_settings.mcp_streamable_http_path}"
-            ),
-            validate_token_resource=True,
-        )
+    if effective_verifier is not None and effective_auth is None:
+        effective_auth = build_remote_auth_settings(mcp_settings, active_oidc)
+
+    obs_settings = resolved_deps.observability_settings or ObservabilitySettings()
+    telemetry = resolved_deps.telemetry or build_telemetry_adapter(
+        obs_settings,
+        environment=security_settings.environment,
+    )
+    hmac_key = (
+        obs_settings.observability_hmac_key if obs_settings.observability_hash_tenant_id else None
+    )
 
     remote_deps = MCPServerDependencies(
         mcp_settings=mcp_settings,
-        observability_settings=resolved_deps.observability_settings,
+        observability_settings=obs_settings,
         security_settings=security_settings,
         audit_engine_settings=resolved_deps.audit_engine_settings,
-        telemetry=resolved_deps.telemetry,
+        oidc_settings=active_oidc,
+        telemetry=telemetry,
         audit_engine=resolved_deps.audit_engine,
         repository_scanner=resolved_deps.repository_scanner,
         inline_scanner=resolved_deps.inline_scanner,
@@ -783,16 +848,46 @@ def create_streamable_http_app(
     )
     server = create_mcp_server(
         remote_deps,
-        token_verifier=token_verifier,
+        token_verifier=effective_verifier,
         auth_settings=effective_auth,
     )
-    return server.streamable_http_app(
+    app = server.streamable_http_app(
         streamable_http_path=mcp_settings.mcp_streamable_http_path,
         stateless_http=True,
         max_request_body_size=mcp_settings.mcp_max_request_body_bytes,
         transport_security=build_remote_transport_security(mcp_settings),
         host=mcp_settings.mcp_host,
     )
+
+    tenant_limiter = InMemoryRateLimiter(
+        max_requests=mcp_settings.mcp_rate_limit_requests,
+        window_seconds=mcp_settings.mcp_rate_limit_window_seconds,
+    )
+    preauth_limiter = InMemoryRateLimiter(
+        max_requests=mcp_settings.mcp_preauth_rate_limit_requests,
+        window_seconds=mcp_settings.mcp_rate_limit_window_seconds,
+    )
+    is_production = security_settings.environment == "production"
+    app.user_middleware.insert(
+        0,
+        Middleware(
+            SecurityHeadersMiddleware,
+            enable_hsts=is_production and security_settings.enable_hsts,
+        ),
+    )
+    app.user_middleware.append(
+        Middleware(
+            RemoteMCPRateLimitMiddleware,
+            mcp_path=mcp_settings.mcp_streamable_http_path,
+            tenant_limiter=tenant_limiter,
+            preauth_limiter=preauth_limiter,
+            telemetry=telemetry,
+            trusted_proxies=tuple(security_settings.trusted_proxy_ips),
+            hmac_key=hmac_key,
+        )
+    )
+    app.middleware_stack = app.build_middleware_stack()
+    return app
 
 
 async def run_stdio_server(deps: MCPServerDependencies | None = None) -> None:

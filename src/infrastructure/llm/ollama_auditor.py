@@ -20,6 +20,7 @@ from domain.entities.prefilter import PrefilterSignal
 from domain.exceptions import LLMProviderError
 from infrastructure.config import validate_http_base_url
 from infrastructure.llm.prompts import build_audit_system_prompt, build_audit_user_prompt
+from infrastructure.llm.rate_limiter import AsyncOutboundRateLimiter
 
 
 class OllamaComplianceAuditorLLM:
@@ -36,6 +37,7 @@ class OllamaComplianceAuditorLLM:
         retry_min_seconds: float = 0.5,
         retry_max_seconds: float = 8.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        rate_limiter: AsyncOutboundRateLimiter | None = None,
     ) -> None:
         self._base_url = validate_http_base_url(base_url, setting_name="ollama_base_url")
         self._model = model
@@ -51,6 +53,7 @@ class OllamaComplianceAuditorLLM:
         self._retry_max_seconds = retry_max_seconds
         self._transport = transport
         self._last_token_usage: tuple[int, int] | None = None
+        self._rate_limiter = rate_limiter
 
     @property
     def provider_name(self) -> str:
@@ -123,29 +126,37 @@ class OllamaComplianceAuditorLLM:
                 timeout=self._timeout,
                 transport=self._transport,
             ) as client:
+
+                async def _call() -> AuditLLMOutput:
+                    response = await client.post("/api/chat", json=request_body)
+                    response.raise_for_status()
+                    payload = response.json()
+                    if isinstance(payload, dict):
+                        in_tok = payload.get("prompt_eval_count")
+                        out_tok = payload.get("eval_count")
+                        if isinstance(in_tok, int) and isinstance(out_tok, int):
+                            self._last_token_usage = (max(0, in_tok), max(0, out_tok))
+                    message = payload.get("message") if isinstance(payload, dict) else None
+                    content = message.get("content") if isinstance(message, dict) else None
+                    if not isinstance(content, str) or not content.strip():
+                        raise LLMProviderError(
+                            "Ollama returned an empty or malformed response payload."
+                        )
+                    try:
+                        return AuditLLMOutput.model_validate_json(content)
+                    except ValidationError as exc:
+                        raise LLMProviderError(
+                            f"Ollama returned invalid AuditLLMOutput JSON: {type(exc).__name__}."
+                        ) from exc
+
+                if self._rate_limiter is not None:
+                    return await self._rate_limiter.execute(
+                        _call,
+                        non_retryable=(LLMProviderError,),
+                    )
                 async for attempt in self._retrying():
                     with attempt:
-                        response = await client.post("/api/chat", json=request_body)
-                        response.raise_for_status()
-                        payload = response.json()
-                        if isinstance(payload, dict):
-                            in_tok = payload.get("prompt_eval_count")
-                            out_tok = payload.get("eval_count")
-                            if isinstance(in_tok, int) and isinstance(out_tok, int):
-                                self._last_token_usage = (max(0, in_tok), max(0, out_tok))
-                        message = payload.get("message") if isinstance(payload, dict) else None
-                        content = message.get("content") if isinstance(message, dict) else None
-                        if not isinstance(content, str) or not content.strip():
-                            raise LLMProviderError(
-                                "Ollama returned an empty or malformed response payload."
-                            )
-                        try:
-                            return AuditLLMOutput.model_validate_json(content)
-                        except ValidationError as exc:
-                            raise LLMProviderError(
-                                "Ollama returned invalid AuditLLMOutput JSON: "
-                                f"{type(exc).__name__}."
-                            ) from exc
+                        return await _call()
         except LLMProviderError:
             raise
         except Exception as exc:

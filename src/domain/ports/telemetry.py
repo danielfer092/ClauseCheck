@@ -5,13 +5,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
-from typing import Literal, Protocol, runtime_checkable
+from typing import Final, Literal, Protocol, runtime_checkable
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 TelemetrySurface = Literal["api", "cli", "mcp", "db", "config"]
 AuditEventSeverity = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"]
+AlertPriority = Literal["P1", "P2", "P3", "NONE"]
 AuditEventOutcome = Literal["SUCCESS", "DENIED", "BLOCKED", "FAILED"]
 PipelineStage = Literal[
     "prefilter",
@@ -36,6 +37,52 @@ ScrubberChannel = Literal["otel", "sentry", "siem", "llm", "log"]
 TokenType = Literal["input", "output"]
 AttributePrimitive = str | int | float | bool
 
+_P1_EVENT_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "security.auth.tenant_mismatch",
+        "tenant_403",
+        "security.mcp.remote_path_forbidden",
+        "security.auth.store_unavailable",
+        "admin.auth.store_503",
+        "auth_store_503",
+        "admin.security.config_downgrade",
+        "admin.db.privilege_violation",
+    }
+)
+
+_P2_EVENT_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "security.auth.jwt_invalid",
+        "security.auth.failed",
+        "auth_401",
+        "security.rate_limited",
+        "rate_limit_429",
+        "security.prompt_injection",
+        "prompt_injection",
+        "security.citation_quarantined",
+        "citation_quarantined",
+        "security.mcp.path_denied",
+        "security.ast_dos",
+        "ast_dos",
+        "security.ssrf_blocked",
+        "ssrf_blocked",
+        "admin.corpus.ingested",
+        "admin.corpus.modified",
+    }
+)
+
+
+def classify_alert_priority(event_type: str, severity: AuditEventSeverity) -> AlertPriority:
+    """Deterministically map an audit event_type and severity to P1/P2/P3/NONE (ADR-0006)."""
+    normalized = event_type.strip().lower()
+    if normalized in _P1_EVENT_NAMES or severity == "CRITICAL":
+        return "P1"
+    if normalized in _P2_EVENT_NAMES or severity == "HIGH":
+        return "P2"
+    if severity == "MEDIUM":
+        return "P3"
+    return "NONE"
+
 
 class SecurityAuditEvent(BaseModel):
     """Pure unsampled security and administrative audit record schema (ADR-0006)."""
@@ -46,6 +93,7 @@ class SecurityAuditEvent(BaseModel):
     timestamp_utc: datetime = Field(default_factory=lambda: datetime.now(UTC))
     event_type: str = Field(min_length=3, max_length=128)
     severity: AuditEventSeverity
+    alert_priority: AlertPriority | None = None
     surface: TelemetrySurface
     actor_hash: str = Field(default="system", min_length=1, max_length=128)
     tenant_hash: str = Field(default="global", min_length=1, max_length=128)
@@ -69,6 +117,17 @@ class SecurityAuditEvent(BaseModel):
         if not cleaned:
             raise ValueError("SecurityAuditEvent string identifiers must not be blank.")
         return cleaned
+
+    @model_validator(mode="after")
+    def _populate_alert_priority(self) -> SecurityAuditEvent:
+        computed = classify_alert_priority(self.event_type, self.severity)
+        if self.alert_priority is None:
+            object.__setattr__(self, "alert_priority", computed)
+        elif (computed == "P1" and self.alert_priority != "P1") or (
+            computed == "P2" and self.alert_priority not in {"P1", "P2"}
+        ):
+            object.__setattr__(self, "alert_priority", computed)
+        return self
 
 
 @runtime_checkable

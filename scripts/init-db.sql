@@ -1,5 +1,14 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 
+DO $$
+BEGIN
+    CREATE EXTENSION IF NOT EXISTS pgaudit;
+EXCEPTION
+    WHEN undefined_file OR feature_not_supported THEN
+        RAISE NOTICE 'pgaudit extension unavailable in current image; relying on log_statement=ddl';
+END
+$$;
+
 CREATE TABLE IF NOT EXISTS normative_chunks (
     id UUID PRIMARY KEY,
     tenant_id TEXT NOT NULL,

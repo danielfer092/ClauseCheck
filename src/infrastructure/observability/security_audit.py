@@ -14,6 +14,7 @@ from domain.exceptions import ObservabilityConfigError
 from domain.ports.telemetry import ScrubberChannel, SecurityAuditEvent
 from infrastructure.observability.metrics import SecurityMetricsRegistry
 from infrastructure.observability.scrubber import safe_scrub, scrub_mapping
+from infrastructure.observability.siem import SiemHttpShipper
 
 _AUDIT_LOGGER_NAME: Final[str] = "clausecheck.security.audit"
 _MAX_FILE_BYTES: Final[int] = 10 * 1024 * 1024
@@ -58,12 +59,14 @@ class SecurityAuditEmitter:
         workspace_root: Path | None = None,
         metrics: SecurityMetricsRegistry | None = None,
         on_scrubber_drop: Callable[[ScrubberChannel], None] | None = None,
+        siem_shipper: SiemHttpShipper | None = None,
     ) -> None:
         self._lock = threading.Lock()
         self._stream_name = stream_name
         self._explicit_stream = stream
         self._metrics = metrics
         self._on_scrubber_drop = on_scrubber_drop
+        self._siem_shipper = siem_shipper
         self._file_handler: RotatingFileHandler | None = None
 
         if log_file_path is not None and log_file_path.strip():
@@ -133,8 +136,27 @@ class SecurityAuditEmitter:
                 except Exception:
                     pass
 
+        if self._siem_shipper is not None:
+            try:
+                self._siem_shipper.enqueue(scrubbed)
+            except Exception:
+                pass
+
+    def flush(self, timeout_seconds: float = 2.0) -> None:
+        """Flush buffered off-host SIEM records fail-open."""
+        if self._siem_shipper is not None:
+            try:
+                self._siem_shipper.flush(timeout_seconds=timeout_seconds)
+            except Exception:
+                pass
+
     def close(self) -> None:
-        """Close optional rotating file handler cleanly."""
+        """Close optional rotating file handler and SIEM shipper cleanly."""
+        if self._siem_shipper is not None:
+            try:
+                self._siem_shipper.close()
+            except Exception:
+                pass
         with self._lock:
             if self._file_handler is not None:
                 try:
