@@ -6,15 +6,31 @@ import logging
 import os
 import re
 import sys
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Final
 
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import TokenVerifier
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import ResourceSecurity
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import AnyHttpUrl, SecretStr
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.types import ASGIApp
 
 from domain.exceptions import MCPBoundaryError
-from infrastructure.config import MCPSettings, ObservabilitySettings, SecuritySettings
+from domain.ports.telemetry import SecurityAuditEvent, TelemetryPort
+from infrastructure.config import (
+    MCPSettings,
+    ObservabilitySettings,
+    OidcAuthSettings,
+    SecuritySettings,
+)
+from infrastructure.entrypoints.api.security import InMemoryRateLimiter, resolve_client_ip
+from infrastructure.observability.scrubber import pseudonymize_identifier
 
 _CONTROL_CHARS_RE: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -154,6 +170,25 @@ def build_remote_transport_security(mcp_settings: MCPSettings) -> TransportSecur
     )
 
 
+def build_remote_auth_settings(
+    mcp_settings: MCPSettings,
+    oidc_settings: OidcAuthSettings,
+) -> AuthSettings:
+    """Build MCP 2.x AuthSettings from validated OidcAuthSettings or local coordinates."""
+    issuer = oidc_settings.oidc_issuer or "https://issuer.clausecheck.invalid"
+    has_explicit_resource_url = bool(oidc_settings.oidc_resource_server_url)
+    resource_url = oidc_settings.oidc_resource_server_url or (
+        f"http://{mcp_settings.mcp_host}:{mcp_settings.mcp_port}"
+        f"{mcp_settings.mcp_streamable_http_path}"
+    )
+    return AuthSettings(
+        issuer_url=AnyHttpUrl(issuer),
+        resource_server_url=AnyHttpUrl(resource_url),
+        required_scopes=list(oidc_settings.oidc_required_scopes) or None,
+        validate_token_resource=has_explicit_resource_url,
+    )
+
+
 def validate_remote_auth_posture(
     mcp_settings: MCPSettings,
     security_settings: SecuritySettings,
@@ -166,5 +201,84 @@ def validate_remote_auth_posture(
         and token_verifier is None
     ):
         raise MCPBoundaryError(
-            "Remote streamable_http MCP transport requires a TokenVerifier in production."
+            "Remote streamable_http MCP transport requires a TokenVerifier or OIDC in production."
         )
+
+
+class RemoteMCPRateLimitMiddleware(BaseHTTPMiddleware):
+    """Per-tenant (and pre-auth IP fallback) rate limiter for remote streamable_http MCP."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        mcp_path: str,
+        tenant_limiter: InMemoryRateLimiter,
+        preauth_limiter: InMemoryRateLimiter,
+        telemetry: TelemetryPort,
+        trusted_proxies: tuple[str, ...] = (),
+        hmac_key: SecretStr | None = None,
+    ) -> None:
+        super().__init__(app)
+        self._mcp_path = mcp_path
+        self._tenant_limiter = tenant_limiter
+        self._preauth_limiter = preauth_limiter
+        self._telemetry = telemetry
+        self._trusted_proxies = trusted_proxies
+        self._hmac_key = hmac_key
+
+    async def dispatch(
+        self,
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        if request.url.path != self._mcp_path:
+            return await call_next(request)
+
+        client_ip = resolve_client_ip(request, self._trusted_proxies)
+        ip_hash = pseudonymize_identifier(client_ip, hmac_key=self._hmac_key, fallback="local")
+
+        access_token = get_access_token()
+        bound_tenant: str | None = None
+        if access_token is not None and isinstance(access_token.claims, dict):
+            raw_tenant = access_token.claims.get("tenant_id")
+            if isinstance(raw_tenant, str) and raw_tenant.strip():
+                bound_tenant = raw_tenant.strip()
+
+        if bound_tenant is not None:
+            allowed, retry_after = self._tenant_limiter.check_and_record(f"tenant:{bound_tenant}")
+            actor_hash = pseudonymize_identifier(
+                bound_tenant, hmac_key=self._hmac_key, fallback="global"
+            )
+            tenant_hash = actor_hash
+        else:
+            allowed, retry_after = self._preauth_limiter.check_and_record(f"ip:{client_ip}")
+            actor_hash = "anonymous"
+            tenant_hash = "global"
+
+        if not allowed:
+            self._telemetry.record_security_event(event_type="rate_limit_429")
+            self._telemetry.emit_security_audit(
+                SecurityAuditEvent(
+                    event_type="security.rate_limited",
+                    severity="HIGH",
+                    surface="mcp",
+                    actor_hash=actor_hash,
+                    tenant_hash=tenant_hash,
+                    source_ip_hash=ip_hash,
+                    target_resource=self._mcp_path,
+                    outcome="BLOCKED",
+                    metadata={"retry_after": retry_after, "transport": "streamable_http"},
+                )
+            )
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "jsonrpc": "2.0",
+                    "error": {"code": -32029, "message": "Rate limit exceeded. Retry later."},
+                    "id": None,
+                },
+                headers={"Retry-After": str(retry_after)},
+            )
+
+        return await call_next(request)
