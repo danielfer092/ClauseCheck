@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from domain.entities.normative_chunk import EMBEDDING_DIMENSION
 from domain.exceptions import EmbeddingDimensionError, EmbeddingProviderError
@@ -210,3 +212,24 @@ async def test_ollama_provider_retries_validates_and_factory_selects() -> None:
     )
     created = create_embedding_provider(ollama_settings)
     assert isinstance(created, OllamaEmbeddingProvider)
+
+
+def test_gemini_provider_requires_langchain_google_genai_v4_and_accepts_api_key_without_adc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Guard against Dependabot downgrades back to langchain-google-genai 3.x gRPC ADC."""
+    raw_version = importlib.metadata.version("langchain-google-genai")
+    major_version = int(raw_version.split(".", maxsplit=1)[0])
+    assert major_version >= 4, (
+        f"Expected langchain-google-genai>=4.0.0, found {raw_version!r}; "
+        "3.x regresses to legacy ADC-dependent gRPC transport."
+    )
+
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+
+    provider = GeminiEmbeddingProvider(
+        model="gemini-embedding-001",
+        api_key=SecretStr("AIzaFakeUnitTestKey" + "0" * 24),
+    )
+    assert provider._client is not None
