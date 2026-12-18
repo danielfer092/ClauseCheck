@@ -11,7 +11,7 @@ Built on a strict **Hexagonal Architecture** with **Spec-Driven Development (SDD
 | Resource | Status / Link |
 | --- | --- |
 | **Source Code (GitHub)** | [github.com/danielfer092/ClauseCheck](https://github.com/danielfer092/ClauseCheck) |
-| **Live Deployment** | *TBD — pending deployment URL* |
+| **Live Deployment (Playground & API)** | Playground: [danielfer092.github.io/ClauseCheck/playground/](https://danielfer092.github.io/ClauseCheck/playground/) · API Health: [clausecheck-e55x.onrender.com/health](https://clausecheck-e55x.onrender.com/health) *(Render free tier; first request after inactivity may take ~30–50 s to wake up)* |
 | **Presentation Slides** | *TBD — pending public URL* |
 | **Video Walkthrough** | *TBD — pending public URL* |
 | **Architecture, ADRs & Threat Model** | [`docs/architecture/`](docs/architecture/) · [`docs/adr/0000-index.md`](docs/adr/0000-index.md) · [`docs/security/threat-model.md`](docs/security/threat-model.md) |
