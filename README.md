@@ -251,10 +251,10 @@ ClauseCheck is a headless Compliance-as-Code **CLI, REST API, and MCP Server** â
 # 1. Health check (no auth required)
 curl -s http://127.0.0.1:8000/health
 
-# 2. Authenticated inline compliance audit (bash / macOS / Linux / Git Bash)
+# 2. Authenticated inline compliance audit (pass CLAUSECHECK_API_KEY in env, e.g. demo-local-key)
 curl -s -X POST http://127.0.0.1:8000/api/v1/audit \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: demo-local-key" \
+  -H "X-API-Key: ${CLAUSECHECK_API_KEY}" \
   -d '{
     "tenant_id": "acme_corp",
     "audit_date": "2026-08-02",

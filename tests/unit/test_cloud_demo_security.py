@@ -279,12 +279,12 @@ def test_asyncpg_tls_modes_enable_verified_ssl_context(query: str) -> None:
 def test_asyncpg_tls_rejects_downgrade_or_unknown_mode_without_leaking_secret(query: str) -> None:
     from infrastructure.persistence.postgres.database import prepare_asyncpg_connection_config
 
-    secret_pw = "ultra_secret_db_pw_999"
-    uri = f"postgresql+asyncpg://dbuser:{secret_pw}@db.example.com:5432/appdb?{query}"
+    fixture_pw = "db-test-pass-001"
+    uri = f"postgresql+asyncpg://dbuser:{fixture_pw}@db.example.com:5432/appdb?{query}"
     with pytest.raises(AuditEngineError) as exc_info:
         prepare_asyncpg_connection_config(uri, environment="production")
-    assert secret_pw not in str(exc_info.value)
-    assert secret_pw not in "".join(traceback.format_exception(exc_info.value))
+    assert fixture_pw not in str(exc_info.value)
+    assert fixture_pw not in "".join(traceback.format_exception(exc_info.value))
 
 
 def test_asyncpg_tls_malformed_url_redacts_credentials_and_allows_loopback() -> None:
@@ -293,15 +293,15 @@ def test_asyncpg_tls_malformed_url_redacts_credentials_and_allows_loopback() -> 
         prepare_asyncpg_connection_config,
     )
 
-    secret_pw = "malformed_secret_pw_123"
+    fixture_pw = "db-test-pass-002"
     with pytest.raises(AuditEngineError) as exc_info:
         prepare_asyncpg_connection_config(
-            f"not a valid ://dbuser:{secret_pw}@url",
+            f"not a valid ://dbuser:{fixture_pw}@url",
             environment="production",
         )
     assert exc_info.value.__cause__ is None
-    assert secret_pw not in str(exc_info.value)
-    assert secret_pw not in "".join(traceback.format_exception(exc_info.value))
+    assert fixture_pw not in str(exc_info.value)
+    assert fixture_pw not in "".join(traceback.format_exception(exc_info.value))
 
     clean_local, local_args = prepare_asyncpg_connection_config(
         "postgresql+asyncpg://compliance:compliance@localhost:5432/compliance_db?sslmode=disable",
