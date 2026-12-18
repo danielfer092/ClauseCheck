@@ -117,6 +117,12 @@ function getElements() {
     summaryCards: document.getElementById("summary-cards"),
     escalationSection: document.getElementById("escalation-section"),
     escalationList: document.getElementById("escalation-list"),
+    quarantineSection: document.getElementById("quarantine-section"),
+    quarantineCount: document.getElementById("quarantine-count"),
+    quarantineList: document.getElementById("quarantine-list"),
+    xrefSection: document.getElementById("xref-section"),
+    xrefCount: document.getElementById("xref-count"),
+    xrefList: document.getElementById("xref-list"),
     signalsCount: document.getElementById("signals-count"),
     signalsList: document.getElementById("signals-list"),
     warningsSection: document.getElementById("warnings-section"),
@@ -301,7 +307,40 @@ function riskBadgeClass(riskLevel) {
   return "badge badge-neutral";
 }
 
-function createSummaryCard(label, value, badgeClass) {
+const RISK_EXPLANATIONS = {
+  UNACCEPTABLE: "Prohibited practice under EU AI Act Art. 5. Immediate remediation required.",
+  HIGH: "High-risk obligation or internal policy breach (e.g., Annex III / POL-AI-001).",
+  LIMITED: "Transparency obligations apply (e.g., EU AI Act Art. 50).",
+  MINIMAL: "No verified violations detected; still verify Human Review status.",
+};
+
+const GROUNDING_EXPLANATIONS = {
+  VERIFIED: "All reported findings matched active retrieved database chunks.",
+  PARTIAL: "Valid findings returned; invalid LLM claims were quarantined.",
+  FAILED: "All candidate LLM claims failed citation verification and were quarantined.",
+  SHORT_CIRCUITED: "Zero static signals; LLM skipped to preserve €0 cost.",
+};
+
+const SIGNAL_CATEGORY_HINTS = {
+  BIOMETRICS: "Triggers prohibited/high-risk biometric review (EU AI Act Art. 5 / Annex III, GDPR Art. 9).",
+  COMPUTER_VISION: "Vision capability detected; review under EU AI Act Annex III high-risk criteria.",
+  ML_SCORING: "Automated scoring/profiling library detected (Annex III, GDPR Art. 22).",
+  GENAI_LLM: "Generative AI / LLM integration detected (EU AI Act Art. 50 transparency & governance).",
+  SHADOW_AI: "Provider is absent from tenant_approved_providers (internal policy POL-AI-001 violation).",
+  DYNAMIC_IMPORT: "Dynamic loading/execution prevents full static AST resolution; inspect manually.",
+};
+
+const WARNING_CODE_HINTS = {
+  DECODE_ERROR: "Fix file encoding (UTF-8 or valid PEP 263 header) and re-run audit.",
+  FILE_TOO_LARGE: "File skipped due to static scan size limit; inspect manually.",
+  SYNTAX_ERROR: "Fix Python syntax error so AST analysis can cover this file.",
+  SYMLINK_OUTSIDE_ROOT: "Symlink escapes repository root and was skipped for safety.",
+  EXCLUDED_DIR_WITH_CODE: "Build/dist directory holds Python code; verify it is not unreviewed production source.",
+  MALFORMED_MANIFEST: "Fix invalid TOML/JSON/requirements syntax so dependencies are covered.",
+  UNSAFE_YAML: "Unsafe YAML construct rejected in ai-manifest.yaml; rewrite using safe plain YAML.",
+};
+
+function createSummaryCard(label, value, badgeClass, description) {
   const card = document.createElement("div");
   card.className = "summary-card";
   card.appendChild(createTextElement("div", label, "summary-label"));
@@ -313,6 +352,9 @@ function createSummaryCard(label, value, badgeClass) {
     valWrap.textContent = value;
   }
   card.appendChild(valWrap);
+  if (description) {
+    card.appendChild(createTextElement("div", description, "summary-desc"));
+  }
   return card;
 }
 
@@ -321,22 +363,96 @@ function renderAuditReport(report) {
   els.emptyState.classList.add("hidden");
   els.resultsContainer.classList.remove("hidden");
 
+  const riskKey = String(report.overall_risk_level || "UNKNOWN").toUpperCase();
+  const groundingKey = String(report.grounding_status || "UNKNOWN").toUpperCase();
+  const rejectedCount = Number(report.rejected_findings_count ?? 0);
+  const reasons = Array.isArray(report.escalation_reasons) ? report.escalation_reasons : [];
+
+  const reviewDesc = report.needs_human_review
+    ? `Escalated fail-closed (${reasons.length || 1} trigger(s)); see Escalation Reasons below.`
+    : "Complete static coverage, grounded output, and no dynamic obfuscation.";
+
   const cards = [
-    createSummaryCard("Risk Level", String(report.overall_risk_level || "UNKNOWN"), riskBadgeClass(report.overall_risk_level)),
-    createSummaryCard("Grounding", String(report.grounding_status || "UNKNOWN"), "badge badge-accent"),
-    createSummaryCard("Short-Circuited (€0)", report.short_circuited ? "YES" : "NO", report.short_circuited ? "badge badge-ok" : "badge badge-neutral"),
-    createSummaryCard("Human Review", report.needs_human_review ? "REQUIRED" : "NOT REQUIRED", report.needs_human_review ? "badge badge-warn" : "badge badge-ok"),
-    createSummaryCard("Retrieved Chunks", String(report.retrieved_chunks_count ?? 0), null),
+    createSummaryCard(
+      "Risk Level",
+      riskKey,
+      riskBadgeClass(riskKey),
+      RISK_EXPLANATIONS[riskKey] || "Review findings below for details.",
+    ),
+    createSummaryCard(
+      "Grounding",
+      groundingKey,
+      groundingKey === "FAILED" || groundingKey === "PARTIAL" ? "badge badge-warn" : "badge badge-accent",
+      GROUNDING_EXPLANATIONS[groundingKey] || "Deterministic citation verification status.",
+    ),
+    createSummaryCard(
+      "Short-Circuited (€0)",
+      report.short_circuited ? "YES" : "NO",
+      report.short_circuited ? "badge badge-ok" : "badge badge-neutral",
+      report.short_circuited
+        ? "Clean pre-filter; zero LLM tokens consumed."
+        : "Full LangGraph + RAG audit executed.",
+    ),
+    createSummaryCard(
+      "Human Review",
+      report.needs_human_review ? "REQUIRED" : "NOT REQUIRED",
+      report.needs_human_review ? "badge badge-warn" : "badge badge-ok",
+      reviewDesc,
+    ),
+    createSummaryCard(
+      "Retrieved Chunks",
+      String(report.retrieved_chunks_count ?? 0),
+      null,
+      report.short_circuited
+        ? "No legal retrieval needed."
+        : "Active public law + tenant policy chunks queried.",
+    ),
   ];
+  if (rejectedCount > 0) {
+    cards.push(
+      createSummaryCard(
+        "Quarantined Claims",
+        String(rejectedCount),
+        "badge badge-danger",
+        "LLM claims rejected for failing citation verification.",
+      ),
+    );
+  }
   els.summaryCards.replaceChildren(...cards);
 
-  const reasons = Array.isArray(report.escalation_reasons) ? report.escalation_reasons : [];
   if (reasons.length > 0) {
     els.escalationSection.classList.remove("hidden");
     els.escalationList.replaceChildren(...reasons.map((r) => createTextElement("li", String(r))));
   } else {
     els.escalationSection.classList.add("hidden");
     els.escalationList.replaceChildren();
+  }
+
+  const verificationWarnings = Array.isArray(report.verification_warnings)
+    ? report.verification_warnings
+    : [];
+  els.quarantineCount.textContent = String(rejectedCount || verificationWarnings.length);
+  if (rejectedCount > 0 || verificationWarnings.length > 0) {
+    els.quarantineSection.classList.remove("hidden");
+    const items = verificationWarnings.length > 0
+      ? verificationWarnings.map((w) => createTextElement("li", String(w)))
+      : [createTextElement("li", `${rejectedCount} candidate finding(s) rejected by CitationVerifier.`)];
+    els.quarantineList.replaceChildren(...items);
+  } else {
+    els.quarantineSection.classList.add("hidden");
+    els.quarantineList.replaceChildren();
+  }
+
+  const unresolvedXrefs = Array.isArray(report.unresolved_cross_references)
+    ? report.unresolved_cross_references
+    : [];
+  els.xrefCount.textContent = String(unresolvedXrefs.length);
+  if (unresolvedXrefs.length > 0) {
+    els.xrefSection.classList.remove("hidden");
+    els.xrefList.replaceChildren(...unresolvedXrefs.map((x) => createTextElement("li", String(x))));
+  } else {
+    els.xrefSection.classList.add("hidden");
+    els.xrefList.replaceChildren();
   }
 
   const prefilter = report.prefilter_assessment || {};
@@ -346,16 +462,20 @@ function renderAuditReport(report) {
     els.signalsList.replaceChildren(createTextElement("div", "No risk signals detected (€0 short-circuit eligible).", "detail-card detail-meta"));
   } else {
     const signalCards = signals.map((sig) => {
+      const cat = String(sig.category || "SIGNAL");
       const card = document.createElement("div");
       card.className = "detail-card";
       const head = document.createElement("div");
       head.className = "detail-card-head";
-      head.appendChild(createTextElement("span", String(sig.category || "SIGNAL"), "badge badge-accent"));
+      head.appendChild(createTextElement("span", cat, "badge badge-accent"));
       const loc = sig.line_number ? `${sig.source_file}:${sig.line_number}` : String(sig.source_file || "unknown");
       head.appendChild(createTextElement("span", `${loc} (${sig.source || "SCANNER"})`, "detail-meta"));
       card.appendChild(head);
       if (sig.evidence) {
         card.appendChild(createTextElement("div", String(sig.evidence), "detail-evidence"));
+      }
+      if (SIGNAL_CATEGORY_HINTS[cat]) {
+        card.appendChild(createTextElement("p", SIGNAL_CATEGORY_HINTS[cat], "detail-hint"));
       }
       return card;
     });
@@ -367,14 +487,18 @@ function renderAuditReport(report) {
   if (warnings.length > 0) {
     els.warningsSection.classList.remove("hidden");
     const warningCards = warnings.map((warn) => {
+      const code = String(warn.code || "WARNING");
       const card = document.createElement("div");
       card.className = "detail-card";
       const head = document.createElement("div");
       head.className = "detail-card-head";
-      head.appendChild(createTextElement("span", String(warn.code || "WARNING"), "badge badge-warn"));
+      head.appendChild(createTextElement("span", code, "badge badge-warn"));
       head.appendChild(createTextElement("span", String(warn.source_file || "repository"), "detail-meta"));
       card.appendChild(head);
       card.appendChild(createTextElement("p", String(warn.message || ""), "detail-text"));
+      if (WARNING_CODE_HINTS[code]) {
+        card.appendChild(createTextElement("p", WARNING_CODE_HINTS[code], "detail-hint"));
+      }
       return card;
     });
     els.warningsList.replaceChildren(...warningCards);
