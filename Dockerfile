@@ -40,6 +40,6 @@ USER clausecheck
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+    CMD ["python", "-c", "import os, urllib.request; port = int(os.environ.get('PORT') or '8000'); assert 1 <= port <= 65535; urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3)"]
 
-CMD ["uvicorn", "infrastructure.entrypoints.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "exec uvicorn infrastructure.entrypoints.api.app:create_app --factory --host 0.0.0.0 --port \"${PORT:-8000}\""]

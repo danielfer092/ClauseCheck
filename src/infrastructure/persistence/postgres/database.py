@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import ssl
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any, Final, Literal
 
 from sqlalchemy import text
+from sqlalchemy.engine.url import URL, make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -16,7 +19,87 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from domain.exceptions import AuditEngineError
+
 DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parents[4] / "scripts" / "init-db.sql"
+
+_LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "::1"})
+_TLS_ENABLE_MODES: Final[frozenset[str]] = frozenset({"require", "verify-ca", "verify-full"})
+_TLS_DOWNGRADE_MODES: Final[frozenset[str]] = frozenset({"disable", "allow", "prefer"})
+_SSL_PARAM_ENABLE: Final[frozenset[str]] = frozenset(
+    {"require", "true", "1", "yes", "verify-ca", "verify-full"}
+)
+_SSL_PARAM_DISABLE: Final[frozenset[str]] = frozenset(
+    {"disable", "false", "0", "no", "allow", "prefer"}
+)
+
+
+def _extract_all_query_values(raw_value: str | tuple[str, ...]) -> list[str]:
+    if isinstance(raw_value, tuple):
+        return [item.strip().lower() for item in raw_value]
+    return [raw_value.strip().lower()]
+
+
+def prepare_asyncpg_connection_config(
+    database_url: str,
+    *,
+    environment: Literal["production", "development"] = "production",
+) -> tuple[URL, dict[str, Any]]:
+    """Normalize libpq TLS query parameters for asyncpg without leaking credentials."""
+    try:
+        parsed_url = make_url(database_url.strip())
+    except (SQLAlchemyError, ValueError, TypeError):
+        raise AuditEngineError("Invalid DATABASE_URL format.") from None
+
+    if not parsed_url.drivername or not parsed_url.database:
+        raise AuditEngineError("DATABASE_URL must specify a valid driver and database name.")
+
+    sanitized_query: dict[str, str | tuple[str, ...]] = {}
+    sslmode_values: list[str] = []
+    ssl_param_values: list[str] = []
+
+    for key, raw_val in parsed_url.query.items():
+        lowered_key = key.lower()
+        if lowered_key == "channel_binding":
+            continue
+        if lowered_key == "sslmode":
+            sslmode_values.extend(_extract_all_query_values(raw_val))
+            continue
+        if lowered_key == "ssl":
+            ssl_param_values.extend(_extract_all_query_values(raw_val))
+            continue
+        sanitized_query[key] = raw_val
+
+    allowed_sslmodes = _TLS_ENABLE_MODES | _TLS_DOWNGRADE_MODES
+    if any(mode not in allowed_sslmodes for mode in sslmode_values):
+        raise AuditEngineError("Unsupported PostgreSQL sslmode parameter.")
+
+    allowed_ssl_params = _SSL_PARAM_ENABLE | _SSL_PARAM_DISABLE
+    if any(param not in allowed_ssl_params for param in ssl_param_values):
+        raise AuditEngineError("Unsupported PostgreSQL ssl parameter.")
+
+    wants_enable = any(mode in _TLS_ENABLE_MODES for mode in sslmode_values) or any(
+        param in _SSL_PARAM_ENABLE for param in ssl_param_values
+    )
+    wants_disable = any(mode in _TLS_DOWNGRADE_MODES for mode in sslmode_values) or any(
+        param in _SSL_PARAM_DISABLE for param in ssl_param_values
+    )
+    if wants_enable and wants_disable:
+        raise AuditEngineError("Conflicting PostgreSQL TLS parameters in DATABASE_URL.")
+
+    host = (parsed_url.host or "").strip("[]").lower()
+    is_loopback = host in _LOOPBACK_HOSTS
+    if wants_disable and environment == "production" and not is_loopback:
+        raise AuditEngineError(
+            "Insecure PostgreSQL TLS configuration is forbidden for non-loopback hosts "
+            "in production."
+        )
+
+    connect_args: dict[str, Any] = {}
+    if wants_enable:
+        connect_args["ssl"] = ssl.create_default_context()
+
+    return parsed_url.set(query=sanitized_query), connect_args
 
 
 def _split_sql_statements(sql_script: str) -> list[str]:
@@ -69,11 +152,22 @@ def _split_sql_statements(sql_script: str) -> list[str]:
 class DatabaseManager:
     """Manages async SQLAlchemy engine, sessions, schema initialization, and health checks."""
 
-    def __init__(self, database_url: str, *, echo: bool = False) -> None:
-        self._engine: AsyncEngine = create_async_engine(
+    def __init__(
+        self,
+        database_url: str,
+        *,
+        echo: bool = False,
+        environment: Literal["production", "development"] = "production",
+    ) -> None:
+        clean_url, connect_args = prepare_asyncpg_connection_config(
             database_url,
+            environment=environment,
+        )
+        self._engine: AsyncEngine = create_async_engine(
+            clean_url,
             echo=echo,
             pool_pre_ping=True,
+            connect_args=connect_args,
         )
         self._session_factory: async_sessionmaker[AsyncSession] = async_sessionmaker(
             bind=self._engine,

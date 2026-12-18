@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src https: http://127.0.0.1:* http://localhost:* http://[::1]:*; base-uri 'self'; form-action 'none'; object-src 'none'"
+  />
+  <title>ClauseCheck — Compliance-as-Code Interactive Playground</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div>
+        <span class="eyebrow">EU AI Act 2024/1689 · GDPR · AEPD · Internal Policy</span>
+        <h1>ClauseCheck Interactive Playground</h1>
+        <p class="subtitle">
+          Deterministic AST pre-filter (€0 short-circuit), bi-temporal pgvector RRF,
+          OWASP random-nonce XML guardrails, and fail-closed citation grounding.
+        </p>
+      </div>
+      <div class="header-badges">
+        <span class="badge badge-neutral">Zero-Trust Client</span>
+        <span class="badge badge-accent">No Telemetry / No Storage</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container layout-grid">
+    <section class="panel" aria-labelledby="config-heading">
+      <div class="panel-header">
+        <h2 id="config-heading">1. Connection &amp; Audit Scope</h2>
+        <button type="button" id="health-btn" class="btn btn-secondary">Check /health</button>
+      </div>
+
+      <div id="health-status" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+      <div class="form-grid">
+        <div class="field field-wide">
+          <label for="api-base-url">API Base URL (HTTPS or loopback HTTP)</label>
+          <input
+            id="api-base-url"
+            type="url"
+            value="http://127.0.0.1:8000"
+            placeholder="https://clausecheck-api.onrender.com"
+            autocomplete="off"
+          />
+          <small class="hint">
+            Free-tier Render services sleep after ~15 min of inactivity; ping <code>/health</code> first if waking up (~30–50 s).
+          </small>
+        </div>
+
+        <div class="field field-wide">
+          <label for="api-key">X-API-Key (held strictly in volatile RAM)</label>
+          <input
+            id="api-key"
+            type="password"
+            placeholder="Enter demo X-API-Key"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <small class="hint">Never persisted to browser storage or URL parameters.</small>
+        </div>
+
+        <div class="field">
+          <label for="tenant-id">Tenant ID</label>
+          <input id="tenant-id" type="text" value="acme_corp" maxlength="64" autocomplete="off" />
+        </div>
+
+        <div class="field">
+          <label for="audit-date">Audit Date (Bi-Temporal Cutoff)</label>
+          <input id="audit-date" type="date" value="2026-08-02" />
+        </div>
+
+        <div class="field field-wide">
+          <label for="approved-providers">Approved AI Providers (comma-separated)</label>
+          <input id="approved-providers" type="text" value="gemini" autocomplete="off" />
+        </div>
+
+        <div class="field checkbox-field field-wide">
+          <input id="force-llm-audit" type="checkbox" />
+          <label for="force-llm-audit">Force LLM Audit (<code>force_llm_audit</code>, bypasses €0 clean short-circuit)</label>
+        </div>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="panel-header">
+        <h2>2. Curated Scenarios &amp; Inline Files</h2>
+        <button type="button" id="add-file-btn" class="btn btn-secondary">+ Add File</button>
+      </div>
+
+      <div class="preset-bar" id="preset-buttons" role="group" aria-label="Curated Scenarios"></div>
+
+      <div class="field">
+        <label for="repository-name">Repository Snapshot Name</label>
+        <input id="repository-name" type="text" value="clean-utility-demo" autocomplete="off" />
+      </div>
+
+      <div id="files-list" class="files-list"></div>
+
+      <div class="actions-row">
+        <button type="button" id="run-audit-btn" class="btn btn-primary">Run Compliance Audit</button>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="results-heading">
+      <div class="panel-header">
+        <h2 id="results-heading">3. Compliance Verdict &amp; Grounded Evidence</h2>
+      </div>
+
+      <div id="error-banner" class="error-banner hidden" role="alert"></div>
+      <div id="empty-state" class="empty-state">
+        Choose a preset or customize inline files, enter your test <code>X-API-Key</code>, and click
+        <strong>Run Compliance Audit</strong>.
+      </div>
+
+      <div id="results-container" class="results-container hidden">
+        <div id="summary-cards" class="summary-grid"></div>
+
+        <div id="escalation-section" class="result-block hidden">
+          <h3>Human Review Escalation Reasons</h3>
+          <ul id="escalation-list" class="bullet-list"></ul>
+        </div>
+
+        <div class="result-block">
+          <h3>Deterministic Pre-Filter Signals (<span id="signals-count">0</span>)</h3>
+          <div id="signals-list" class="cards-stack"></div>
+        </div>
+
+        <div id="warnings-section" class="result-block hidden">
+          <h3>Coverage &amp; Scanner Warnings (<span id="warnings-count">0</span>)</h3>
+          <div id="warnings-list" class="cards-stack"></div>
+        </div>
+
+        <div class="result-block">
+          <h3>Grounded Legal Findings (<span id="findings-count">0</span>)</h3>
+          <div id="findings-list" class="cards-stack"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import PurePosixPath
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from domain.entities.audit import validate_tenant_id
 from domain.entities.normative_chunk import EMBEDDING_DIMENSION
 from domain.exceptions import (
+    AuditEngineError,
     DomainError,
     EmbeddingDimensionError,
     LLMProviderError,
@@ -22,6 +24,7 @@ from domain.exceptions import (
 )
 
 _LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "::1"})
+_CONTROL_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def validate_http_base_url(
@@ -182,6 +185,50 @@ class AuditEngineSettings(BaseSettings):
     audit_max_code_chars: int = Field(default=12_000, ge=500, le=100_000)
 
 
+def validate_cors_origin(
+    value: str,
+    *,
+    require_tls_for_non_loopback: bool = False,
+) -> str:
+    """Validate and canonicalize a pure CORS origin (scheme://host[:port])."""
+    if _CONTROL_CHAR_RE.search(value):
+        raise AuditEngineError("CORS_ALLOWED_ORIGINS entries cannot contain control characters.")
+    cleaned = value.strip().rstrip("/")
+    if not cleaned:
+        raise AuditEngineError("CORS_ALLOWED_ORIGINS entries must be non-empty origins.")
+    if "*" in cleaned:
+        raise AuditEngineError("Wildcard '*' is forbidden in CORS_ALLOWED_ORIGINS.")
+
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        raise AuditEngineError("CORS_ALLOWED_ORIGINS entry is not a valid URL.") from None
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or not parsed.hostname:
+        raise AuditEngineError(
+            "CORS_ALLOWED_ORIGINS entries must use http:// or https:// with a valid hostname."
+        )
+    if parsed.username is not None or parsed.password is not None:
+        raise AuditEngineError("CORS_ALLOWED_ORIGINS entries cannot contain embedded credentials.")
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        raise AuditEngineError(
+            "CORS_ALLOWED_ORIGINS entries must be pure origins without path, query, or fragment."
+        )
+    try:
+        port = parsed.port
+    except ValueError:
+        raise AuditEngineError("CORS_ALLOWED_ORIGINS entry contains an invalid port.") from None
+
+    host = parsed.hostname.lower()
+    if require_tls_for_non_loopback and scheme == "http" and host not in _LOOPBACK_HOSTS:
+        raise AuditEngineError(
+            "CORS_ALLOWED_ORIGINS must use https:// for non-loopback origins in production."
+        )
+    formatted_host = f"[{host}]" if ":" in host else host
+    port_suffix = f":{port}" if port is not None else ""
+    return f"{scheme}://{formatted_host}{port_suffix}"
+
+
 class SecuritySettings(BaseSettings):
     """Security-by-default environment separation, API-key auth, and rate-limit settings."""
 
@@ -199,6 +246,55 @@ class SecuritySettings(BaseSettings):
     rate_limit_window_seconds: int = Field(default=60, ge=1)
     trusted_proxy_ips: list[str] = Field(default_factory=list)
     enable_hsts: bool = True
+    cors_allowed_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=list,
+        validation_alias="CORS_ALLOWED_ORIGINS",
+    )
+
+    @field_validator("cors_allowed_origins", mode="before")
+    @classmethod
+    def _parse_cors_allowed_origins(cls, value: object) -> list[str]:
+        if value is None:
+            return []
+        raw_items: list[object]
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return []
+            if stripped.startswith("["):
+                try:
+                    loaded = json.loads(stripped)
+                except json.JSONDecodeError as exc:
+                    raise AuditEngineError(
+                        "CORS_ALLOWED_ORIGINS JSON value must be a valid array of origin strings."
+                    ) from exc
+                if not isinstance(loaded, list):
+                    raise AuditEngineError("CORS_ALLOWED_ORIGINS JSON value must be a list.")
+                raw_items = loaded
+            else:
+                raw_items = [part for part in stripped.split(",") if part.strip()]
+        elif isinstance(value, list | tuple):
+            raw_items = list(value)
+        else:
+            raise AuditEngineError("CORS_ALLOWED_ORIGINS must be a list or comma-separated string.")
+
+        canonical: list[str] = []
+        seen: set[str] = set()
+        for item in raw_items:
+            if not isinstance(item, str):
+                raise AuditEngineError("Each CORS_ALLOWED_ORIGINS entry must be a string.")
+            origin = validate_cors_origin(item, require_tls_for_non_loopback=False)
+            if origin not in seen:
+                seen.add(origin)
+                canonical.append(origin)
+        return canonical
+
+    @model_validator(mode="after")
+    def _validate_cors_for_environment(self) -> SecuritySettings:
+        require_tls = self.environment == "production"
+        for origin in self.cors_allowed_origins:
+            validate_cors_origin(origin, require_tls_for_non_loopback=require_tls)
+        return self
 
 
 _DISALLOWED_JWT_ALGORITHMS: Final[frozenset[str]] = frozenset({"NONE", "HS256", "HS384", "HS512"})

@@ -1,0 +1,7 @@
+feature: "008-cloud-demo-and-playground"
+phase: "done"
+gates:
+  spec_approved: true
+  design_approved: true
+  tasks_approved: true
+  verify_passed: true
