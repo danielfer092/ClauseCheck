@@ -12,7 +12,7 @@ Built on a strict **Hexagonal Architecture** with **Spec-Driven Development (SDD
 | --- | --- |
 | **Source Code (GitHub)** | [github.com/danielfer092/ClauseCheck](https://github.com/danielfer092/ClauseCheck) |
 | **Live Deployment (Playground & API)** | Playground: [danielfer092.github.io/ClauseCheck/playground/](https://danielfer092.github.io/ClauseCheck/playground/) · API Health: [clausecheck-e55x.onrender.com/health](https://clausecheck-e55x.onrender.com/health) *(Render free tier; first request after inactivity may take ~30–50 s to wake up)* |
-| **Presentation Slides** | *TBD — pending public URL* |
+| **Presentation Slides** | [docs/presentation/ClauseCheck-TFM.pptx](docs/presentation/ClauseCheck-TFM.pptx) |
 | **Video Walkthrough** | *TBD — pending public URL* |
 | **Architecture, ADRs & Threat Model** | [`docs/architecture/`](docs/architecture/) · [`docs/adr/0000-index.md`](docs/adr/0000-index.md) · [`docs/security/threat-model.md`](docs/security/threat-model.md) · [`docs/audit-report-guide.md`](docs/audit-report-guide.md) |
 
@@ -65,6 +65,7 @@ ClauseCheck/
 │   ├── architecture/                          # Mermaid diagrams for Hexagonal, Pipeline, MCP/OIDC & Observability
 │   ├── mcp/                                   # Claude Code, Cursor/Antigravity, and OpenCode MCP templates
 │   ├── security/threat-model.md               # System threat model
+│   ├── presentation/                          # TFM slide deck (ClauseCheck-TFM.pptx)
 │   └── audit-report-guide.md                  # Reference guide for every report field, flag, warning & exit code
 ├── scripts/
 │   ├── init-db.sql                            # Schema, extensions, and least-privilege roles (ingest vs audit_ro)
