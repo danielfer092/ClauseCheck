@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src https: http://127.0.0.1:* http://localhost:* http://[::1]:*; base-uri 'self'; form-action 'none'; object-src 'none'"
+    content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src https: http://127.0.0.1:* http://localhost:*; base-uri 'self'; form-action 'none'; object-src 'none'"
   />
   <title>ClauseCheck — Compliance-as-Code Interactive Playground</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="stylesheet" href="styles.css" />
   <script src="app.js" defer></script>
 </head>
@@ -123,7 +124,26 @@
 
         <div id="escalation-section" class="result-block hidden">
           <h3>Human Review Escalation Reasons</h3>
+          <p class="section-hint">
+            ClauseCheck escalated this audit fail-closed so potential risk or incomplete coverage is never reported silently as clean.
+          </p>
           <ul id="escalation-list" class="bullet-list"></ul>
+        </div>
+
+        <div id="quarantine-section" class="result-block hidden">
+          <h3>Quarantined Candidate Citations (<span id="quarantine-count">0</span>)</h3>
+          <p class="section-hint">
+            Rejected by the deterministic citation verifier because their <code>chunk_id</code>, <code>article_ref</code>, or <code>valid_from</code> did not match active retrieved chunks.
+          </p>
+          <ul id="quarantine-list" class="bullet-list quarantine-list"></ul>
+        </div>
+
+        <div id="xref-section" class="result-block hidden">
+          <h3>Unresolved Cross-References (<span id="xref-count">0</span>)</h3>
+          <p class="section-hint">
+            Legal cross-references that could not be resolved to an active chunk on <code>audit_date</code> within the hop budget.
+          </p>
+          <ul id="xref-list" class="bullet-list"></ul>
         </div>
 
         <div class="result-block">
@@ -141,6 +161,38 @@
           <div id="findings-list" class="cards-stack"></div>
         </div>
       </div>
+
+      <details class="guide-drawer">
+        <summary>How to Read Report Flags &amp; Escalations</summary>
+        <div class="guide-grid">
+          <div class="guide-group">
+            <h4>Risk Levels</h4>
+            <ul class="guide-list">
+              <li><strong>UNACCEPTABLE:</strong> Prohibited AI practice (e.g., EU AI Act Art. 5). Immediate remediation required.</li>
+              <li><strong>HIGH:</strong> High-risk or internal policy violation (e.g., Annex III, Shadow AI <code>POL-AI-001</code>).</li>
+              <li><strong>LIMITED:</strong> Transparency or disclosure obligation (e.g., Art. 50).</li>
+              <li><strong>MINIMAL:</strong> No verified violations detected (still check Human Review).</li>
+            </ul>
+          </div>
+          <div class="guide-group">
+            <h4>Grounding Status</h4>
+            <ul class="guide-list">
+              <li><strong>VERIFIED:</strong> All LLM findings matched active retrieved DB chunks.</li>
+              <li><strong>PARTIAL / FAILED:</strong> Some or all candidate claims were quarantined; human review is forced.</li>
+              <li><strong>SHORT_CIRCUITED:</strong> Zero static signals; LLM skipped at €0 cost.</li>
+            </ul>
+          </div>
+          <div class="guide-group guide-wide">
+            <h4>Why <code>needs_human_review = true</code> Fires (Check <code>escalation_reasons</code>)</h4>
+            <ul class="guide-list">
+              <li><strong>Dynamic imports (<code>DYNAMIC_IMPORT</code>):</strong> Runtime loading/execution hides actual dependencies from static AST inspection — inspect flagged files manually.</li>
+              <li><strong>Missing intent context:</strong> AI signals exist without <code>ai-manifest.yaml</code> <code>intended_purpose</code> and with fewer than 40 non-whitespace README chars — document system purpose and re-run.</li>
+              <li><strong>Incomplete coverage warning (<code>ADR-0009</code>):</strong> Files skipped or unparseable (<code>DECODE_ERROR</code>, <code>FILE_TOO_LARGE</code>, <code>SYNTAX_ERROR</code>, <code>SYMLINK_OUTSIDE_ROOT</code>, <code>EXCLUDED_DIR_WITH_CODE</code>, <code>MALFORMED_MANIFEST</code>, <code>UNSAFE_YAML</code>), even when <code>short_circuited = true</code>.</li>
+              <li><strong>Quarantined citations:</strong> Candidate LLM findings failed deterministic citation verification (<code>rejected_findings_count &gt; 0</code>) — verify manually against retrieved provenance.</li>
+            </ul>
+          </div>
+        </div>
+      </details>
     </section>
   </main>
 </body>

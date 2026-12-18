@@ -14,7 +14,7 @@ Built on a strict **Hexagonal Architecture** with **Spec-Driven Development (SDD
 | **Live Deployment (Playground & API)** | Playground: [danielfer092.github.io/ClauseCheck/playground/](https://danielfer092.github.io/ClauseCheck/playground/) · API Health: [clausecheck-e55x.onrender.com/health](https://clausecheck-e55x.onrender.com/health) *(Render free tier; first request after inactivity may take ~30–50 s to wake up)* |
 | **Presentation Slides** | *TBD — pending public URL* |
 | **Video Walkthrough** | *TBD — pending public URL* |
-| **Architecture, ADRs & Threat Model** | [`docs/architecture/`](docs/architecture/) · [`docs/adr/0000-index.md`](docs/adr/0000-index.md) · [`docs/security/threat-model.md`](docs/security/threat-model.md) |
+| **Architecture, ADRs & Threat Model** | [`docs/architecture/`](docs/architecture/) · [`docs/adr/0000-index.md`](docs/adr/0000-index.md) · [`docs/security/threat-model.md`](docs/security/threat-model.md) · [`docs/audit-report-guide.md`](docs/audit-report-guide.md) |
 
 ---
 
@@ -64,11 +64,12 @@ ClauseCheck/
 │   ├── adr/                                   # Architecture Decision Records (0000-index.md .. 0009-*.md)
 │   ├── architecture/                          # Mermaid diagrams for Hexagonal, Pipeline, MCP/OIDC & Observability
 │   ├── mcp/                                   # Claude Code, Cursor/Antigravity, and OpenCode MCP templates
-│   └── security/threat-model.md               # System threat model
+│   ├── security/threat-model.md               # System threat model
+│   └── audit-report-guide.md                  # Reference guide for every report field, flag, warning & exit code
 ├── scripts/
 │   ├── init-db.sql                            # Schema, extensions, and least-privilege roles (ingest vs audit_ro)
 │   └── generate_dependency_inventory.py       # Offline direct vs. transitive dependency audit
-├── playground/                                # Zero-trust static web Playground (index.html, styles.css, app.js) for GitHub Pages
+├── playground/                                # Zero-trust static web Playground (index.html, styles.css, app.js, favicon.svg) for GitHub Pages
 ├── specs/
 │   ├── 000-master-spec.md                     # Master project specification
 │   └── 001-* .. 008-*/                        # Per-sprint SDD specs, designs, tasks & state tracking
@@ -270,6 +271,30 @@ curl -s -X POST http://127.0.0.1:8000/api/v1/audit \
     }
   }'
 ```
+
+---
+
+## Understanding Audit Reports & Flags
+
+Every audit returns an immutable `AuditReport` with deterministic risk, grounding, and escalation flags. Full reference of all signals (`SignalCategory`, `SignalSource`), warning codes (`ScanWarningCode`), and `--fail-on-risk` exit codes: **[`docs/audit-report-guide.md`](docs/audit-report-guide.md)**.
+
+| Flag / Field | Key Values | What It Means & Why It Fires |
+| --- | --- | --- |
+| `overall_risk_level` | `UNACCEPTABLE`, `HIGH`, `LIMITED`, `MINIMAL` | Highest severity among verified findings (`MINIMAL` when clean or short-circuited). |
+| `short_circuited` | `true` / `false` | `true` when zero pre-filter signals were found and LLM invocation was skipped (`€0`). |
+| `grounding_status` | `VERIFIED`, `PARTIAL`, `FAILED`, `SHORT_CIRCUITED` | Deterministic citation check result (`PARTIAL`/`FAILED` mean invalid LLM claims were quarantined). |
+| `needs_human_review` | `true` / `false` | Fail-closed escalation flag (`ADR-0009`). Always inspect `escalation_reasons` to see the exact trigger(s) listed below. |
+| `rejected_findings_count` | `int >= 0` | Candidate LLM findings dropped because their `chunk_id`, `article_ref`, or `valid_from` could not be verified. |
+| CLI `--fail-on-risk` | Exit `0` vs `2` | Writes requested SARIF/Markdown artifacts first, then returns `2` when `overall_risk_level` meets or exceeds the threshold. |
+
+### Why `needs_human_review = true` Fires (Check `escalation_reasons`)
+
+| Trigger | What Is at Risk / Problem | Recommended Action |
+| --- | --- | --- |
+| **Dynamic imports (`DYNAMIC_IMPORT`)** | Runtime loading/execution (`__import__`, `importlib.import_module`, `exec`, `eval`, `getattr`) hides which libraries actually execute, so static AST coverage cannot prove compliance. | Manually inspect the flagged `source_file:line_number` and replace dynamic loading with explicit imports where possible. |
+| **Missing functional intent context** | AI/high-risk signals exist, but ClauseCheck cannot determine *what the system is used for* (no `ai-manifest.yaml` `intended_purpose` and `< 40` non-whitespace README chars), which changes EU AI Act risk classification. | Add an `ai-manifest.yaml` declaring `intended_purpose` / `domain` or expand `README.md` with clear system purpose. |
+| **Incomplete coverage warning (`ADR-0009`)** | At least one file was skipped or failed parsing (`DECODE_ERROR`, `FILE_TOO_LARGE`, `SYNTAX_ERROR`, `SYMLINK_OUTSIDE_ROOT`, `EXCLUDED_DIR_WITH_CODE`, `MALFORMED_MANIFEST`, `UNSAFE_YAML`). Even with `short_circuited = true`, unscanned code may still contain risk. | Inspect `prefilter_assessment.warnings[]` and fix encoding, file size, syntax, manifest, or symlink issues, then re-run. |
+| **Quarantined citations (`rejected_findings_count > 0`)** | One or more candidate LLM findings cited a `chunk_id`, `article_ref`, or `valid_from` that did not match active retrieved chunks (`grounding_status` is `PARTIAL` or `FAILED`). | Inspect `verification_warnings[]` and `retrieved_provenance[]` and have a human reviewer verify the suspected code manually. |
 
 ---
 
