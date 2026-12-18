@@ -187,7 +187,7 @@
             <ul class="guide-list">
               <li><strong>Dynamic imports (<code>DYNAMIC_IMPORT</code>):</strong> Runtime loading/execution hides actual dependencies from static AST inspection — inspect flagged files manually.</li>
               <li><strong>Missing intent context:</strong> AI signals exist without <code>ai-manifest.yaml</code> <code>intended_purpose</code> and with fewer than 40 non-whitespace README chars — document system purpose and re-run.</li>
-              <li><strong>Incomplete coverage warning (<code>ADR-0009</code>):</strong> Files skipped or unparseable (<code>DECODE_ERROR</code>, <code>FILE_TOO_LARGE</code>, <code>SYNTAX_ERROR</code>, <code>SYMLINK_OUTSIDE_ROOT</code>, <code>EXCLUDED_DIR_WITH_CODE</code>, <code>MALFORMED_MANIFEST</code>, <code>UNSAFE_YAML</code>), even when <code>short_circuited = true</code>.</li>
+              <li><strong>Incomplete coverage warning (fail-closed):</strong> Files skipped or unparseable (<code>DECODE_ERROR</code>, <code>FILE_TOO_LARGE</code>, <code>SYNTAX_ERROR</code>, <code>SYMLINK_OUTSIDE_ROOT</code>, <code>EXCLUDED_DIR_WITH_CODE</code>, <code>MALFORMED_MANIFEST</code>, <code>UNSAFE_YAML</code>), even when <code>short_circuited = true</code>.</li>
               <li><strong>Quarantined citations:</strong> Candidate LLM findings failed deterministic citation verification (<code>rejected_findings_count &gt; 0</code>) — verify manually against retrieved provenance.</li>
             </ul>
           </div>
