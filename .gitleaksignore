@@ -1,2 +1,6 @@
 # Verified synthetic unit-test fixture for LogRedactionFilter in Sprint 3 commit 4497279
 4497279ccdccaf5bc13ea99ef45202b4730fc45c:tests/unit/test_logging_and_metrics.py:generic-api-key:57
+
+# Verified synthetic test fixture and local curl demo placeholder in Sprint 8 commit c1c5bb8
+c1c5bb8a33364a7f86d5807ba736e89ce0e37399:tests/unit/test_cloud_demo_security.py:generic-api-key:282
+c1c5bb8a33364a7f86d5807ba736e89ce0e37399:README.md:curl-auth-header:252

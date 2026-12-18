@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -211,6 +212,14 @@ def create_app(
         openapi_url=None if is_production else "/openapi.json",
         lifespan=_lifespan,
     )
+    if active_security_settings.cors_allowed_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=active_security_settings.cors_allowed_origins,
+            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["Content-Type", "X-API-Key", "Authorization"],
+            allow_credentials=False,
+        )
     app.add_middleware(
         SecurityHeadersMiddleware,
         enable_hsts=is_production and active_security_settings.enable_hsts,
@@ -222,7 +231,10 @@ def create_app(
             persistence_cfg = PersistenceSettings()
             embedding_cfg = EmbeddingSettings()
             llm_cfg = LLMSettings()
-            db_manager = DatabaseManager(persistence_cfg.database_url)
+            db_manager = DatabaseManager(
+                persistence_cfg.database_url,
+                environment=active_security_settings.environment,
+            )
             db_manager_holder.append(db_manager)
             audit_engine = LangGraphAuditEngine(
                 embedding_provider=create_embedding_provider(embedding_cfg),

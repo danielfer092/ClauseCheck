@@ -52,7 +52,7 @@ gates:
 3. **Human-in-the-Loop Checkpoints:** Stop and request explicit user approval after `sdd-spec`, `sdd-design`, and `sdd-tasks`. Update `state.yaml` only after user confirmation.
 4. **Session Recovery:** If the user says *"Continue SDD"* or starts a new chat, inspect `specs/*/state.yaml` to locate the active feature (`phase != "done"`) and resume at its current `phase`.
 5. **Sub-Agent Effort & Model Tiering (Quality-Maximized Weekly Budget):**
-   - **Deterministic Gates & PR Packaging (`Low` effort):** Keep `sdd-verify` (running `pytest`/`mypy`/`ruff`), formatting fixes, and `clausecheck-pr` on `Gemini 4 Hydrogen Low` (deterministic tool execution gains nothing from higher reasoning tiers).
+   - **Deterministic Gates & PR Packaging (`Low` effort):** Keep `sdd-verify` (running `pytest`/`mypy`/`ruff`), formatting fixes, and `clausecheck-pr` on `Gemini Helium` (deterministic tool execution gains nothing from higher reasoning tiers).
    - **Corpus, Docs & Standard TDD (`Medium` effort):** Route legal YAML corpus expansion, documentation, `sdd-tasks`, and standard `sdd-apply` (`RED -> GREEN -> REFACTOR`) to `Gemini 4 Neon Medium`.
    - **Complex Orchestration & Core Domain (`High` effort):** Route `sdd-apply` tasks touching `src/domain/`, LangGraph state machines, prompt-injection guardrails, or async `pgvector` queries to `Gemini 4 Neon High`.
    - **Architecture & Blind Adversarial Review (`Max` effort):** Route `sdd-explore`, `sdd-spec`, `sdd-design`, and dual-judge `judgment-day` audits to `Gemini 4 Argon High` (paired with `Gemini 4 Neon High` for heterogeneous blind judging).

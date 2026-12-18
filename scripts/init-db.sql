@@ -4,8 +4,8 @@ DO $$
 BEGIN
     CREATE EXTENSION IF NOT EXISTS pgaudit;
 EXCEPTION
-    WHEN undefined_file OR feature_not_supported THEN
-        RAISE NOTICE 'pgaudit extension unavailable in current image; relying on log_statement=ddl';
+    WHEN undefined_file OR feature_not_supported OR insufficient_privilege THEN
+        RAISE NOTICE 'pgaudit extension unavailable or insufficient privilege; relying on log_statement=ddl';
 END
 $$;
 
@@ -99,9 +99,11 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clausecheck_audit_ro') THEN
         CREATE ROLE clausecheck_audit_ro NOLOGIN;
     END IF;
+    REVOKE ALL ON TABLE normative_chunks FROM PUBLIC;
+    GRANT SELECT, INSERT, UPDATE ON TABLE normative_chunks TO clausecheck_ingest;
+    GRANT SELECT ON TABLE normative_chunks TO clausecheck_audit_ro;
+EXCEPTION
+    WHEN insufficient_privilege THEN
+        RAISE NOTICE 'Insufficient privilege for role management/grants; assuming managed database role.';
 END
 $$;
-
-REVOKE ALL ON TABLE normative_chunks FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE ON TABLE normative_chunks TO clausecheck_ingest;
-GRANT SELECT ON TABLE normative_chunks TO clausecheck_audit_ro;
