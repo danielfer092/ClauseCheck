@@ -13,7 +13,7 @@ Built on a strict **Hexagonal Architecture** with **Spec-Driven Development (SDD
 | **Source Code (GitHub)** | [github.com/danielfer092/ClauseCheck](https://github.com/danielfer092/ClauseCheck) |
 | **Live Deployment (Playground & API)** | Playground: [danielfer092.github.io/ClauseCheck/playground/](https://danielfer092.github.io/ClauseCheck/playground/) · API Health: [clausecheck-e55x.onrender.com/health](https://clausecheck-e55x.onrender.com/health) *(Render free tier; first request after inactivity may take ~30–50 s to wake up)* |
 | **Presentation Slides** | [docs/presentation/ClauseCheck-TFM.pptx](docs/presentation/ClauseCheck-TFM.pptx) |
-| **Video Walkthrough** | *TBD — pending public URL* |
+| **Video Walkthrough** | [YouTube — ClauseCheck TFM Walkthrough (24 min, 1080p)](https://youtu.be/_FomhJg-_1c) |
 | **Architecture, ADRs & Threat Model** | [`docs/architecture/`](docs/architecture/) · [`docs/adr/0000-index.md`](docs/adr/0000-index.md) · [`docs/security/threat-model.md`](docs/security/threat-model.md) · [`docs/audit-report-guide.md`](docs/audit-report-guide.md) |
 
 ---
